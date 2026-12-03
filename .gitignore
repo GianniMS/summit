@@ -1,0 +1,16 @@
+.build/
+.swiftpm/
+build/
+*.sqlite
+*.sqlite-*
+.DS_Store
+
+# Never commit real bank exports
+imports/
+
+# Local notes, tooling output and secrets
+PLAN.md
+.playwright-mcp/
+.claude/
+.env
+.env.*

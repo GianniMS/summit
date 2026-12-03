@@ -1,0 +1,5 @@
+"Datum";"Naam / Omschrijving";"Rekening";"Tegenrekening";"Code";"Af Bij";"Bedrag (EUR)";"Mutatiesoort";"Mededelingen";"Saldo na mutatie";"Tag"
+"20261112";"Albert Heijn 1234 AMSTERDAM";"NL11INGB0001234567";"";"BA";"Af";"45,67";"Betaalautomaat";"Pasvolgnr: 001 12-11-2026 18:01";"2.154,33";""
+"20261110";"Mijn Bedrijf via bunq";"NL11INGB0001234567";"NL22BUNQ2000000001";"OV";"Bij";"3.000,00";"Overschrijving";"Naam: Mijn Bedrijf Omschrijving: privé-opname november";"2.200,00";""
+"20261101";"Woningstichting Eigen Haard";"NL11INGB0001234567";"NL33RABO0300000003";"IC";"Af";"1.050,00";"Incasso";"Huur november";"-800,00";""
+"20261101";"Netflix International B.V.";"NL11INGB0001234567";"NL44ABNA0400000004";"IC";"Af";"13,99";"Incasso";"Netflix maand abonnement";"250,00";""
