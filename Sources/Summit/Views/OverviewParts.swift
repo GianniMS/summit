@@ -2,87 +2,6 @@ import Charts
 import SummitCore
 import SwiftUI
 
-struct MoneyFlowCard: View {
-    var months: [ForecastMonth]
-    @State private var selected: String?
-
-    private struct Seg: Identifiable {
-        var month: String; var series: String; var cents: Int
-        var id: String { month + series }
-    }
-
-    private var segments: [Seg] {
-        months.flatMap { m in [
-            Seg(month: m.month, series: "Fixed costs", cents: m.fixedCents),
-            Seg(month: m.month, series: "Subscriptions", cents: m.subscriptionsCents),
-            Seg(month: m.month, series: "Leisure & cushion", cents: m.variableCents),
-        ] }
-    }
-
-    var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 14) {
-                InfoTitle("Money flow", subtitle: "Next 12 months: what goes out, against what comes in", info: Info.moneyFlow)
-                legend
-                Chart {
-                    ForEach(segments) { s in
-                        BarMark(x: .value("Month", s.month), y: .value("Euro", Double(s.cents) / 100), width: .ratio(0.62))
-                            .foregroundStyle(by: .value("Series", s.series))
-                            .cornerRadius(5)
-                            .opacity(selected == nil || selected == s.month ? 1 : 0.45)
-                    }
-                    ForEach(months) { m in
-                        LineMark(x: .value("Month", m.month), y: .value("Euro", Double(m.incomeCents) / 100),
-                                 series: .value("Line", "Income"))
-                            .foregroundStyle(Palette.income)
-                            .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [3, 4]))
-                            .interpolationMethod(.stepCenter)
-                    }
-                    if let sel = selected, let m = months.first(where: { $0.month == sel }) {
-                        PointMark(x: .value("Month", m.month), y: .value("Euro", Double(m.incomeCents) / 100))
-                            .symbolSize(70)
-                            .foregroundStyle(Palette.income)
-                            .annotation(position: .top, spacing: 8,
-                                        overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                                FlowTooltip(m: m)
-                            }
-                    }
-                }
-                .chartForegroundStyleScale([
-                    "Fixed costs": Palette.fixed, "Subscriptions": Palette.leisure, "Leisure & cushion": Palette.cushion,
-                ])
-                .chartLegend(.hidden)
-                .chartXSelection(value: $selected)
-                .chartXAxis {
-                    AxisMarks { v in
-                        AxisValueLabel { Text(Fmt.shortMonth(v.as(String.self) ?? "")).foregroundStyle(Palette.muted) }
-                    }
-                }
-                .chartYAxis {
-                    AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { v in
-                        AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Palette.line)
-                        AxisValueLabel { Text(Fmt.compact(Int((v.as(Double.self) ?? 0) * 100))).foregroundStyle(Palette.muted) }
-                    }
-                }
-                .frame(height: 250)
-            }
-        }
-        .frame(maxHeight: .infinity)
-    }
-
-    private var legend: some View {
-        Flow(spacing: 14) {
-            LegendDot(label: "Fixed", tint: Palette.fixed)
-            LegendDot(label: "Subscriptions", tint: Palette.leisure)
-            LegendDot(label: "Leisure & cushion", tint: Palette.cushion)
-            HStack(spacing: 5) {
-                Rectangle().fill(Palette.income).frame(width: 12, height: 1.5)
-                Text("Income").font(.system(size: 12)).foregroundStyle(Palette.muted)
-            }
-        }
-    }
-}
-
 struct LegendDot: View {
     var label: String
     var tint: Tone
@@ -94,46 +13,13 @@ struct LegendDot: View {
     }
 }
 
-struct FlowTooltip: View {
-    var m: ForecastMonth
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(Fmt.month(m.month)).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.6))
-            row("Income", m.incomeCents)
-            row("Fixed", m.fixedCents)
-            row("Subscriptions", m.subscriptionsCents)
-            row("Leisure & cushion", m.variableCents)
-            Divider().overlay(.white.opacity(0.2))
-            HStack {
-                Text("Left to save").foregroundStyle(.white.opacity(0.75))
-                Spacer(minLength: 16)
-                Text(Fmt.euroShort(m.leftCents)).fontWeight(.semibold)
-                    .foregroundStyle(m.leftCents >= 0 ? Palette.good.dark : Palette.bad.dark)
-            }
-        }
-        .font(.system(size: 12))
-        .monospacedDigit()
-        .foregroundStyle(.white)
-        .padding(12)
-        .frame(width: 210)
-        .background(Palette.night, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
-    }
-
-    private func row(_ label: String, _ cents: Int) -> some View {
-        HStack {
-            Text(label).foregroundStyle(.white.opacity(0.75))
-            Spacer(minLength: 16)
-            Text(Fmt.euroShort(cents))
-        }
-    }
-}
-
 struct PotTile: View {
     var pot: Pot
+    /// Optional extra line, e.g. how the investments are divided.
+    var note: String? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ProgressTrack(fraction: pot.target.map { pot.percent / $0.targetPercent } ?? 0,
+            ProgressTrack(fraction: pot.percent / 100,
                           tint: Palette.bucket(pot.bucket), height: 6)
             HStack(alignment: .firstTextBaseline, spacing: 1) {
                 Text("\(Int(pot.percent.rounded()))").font(.system(size: 24, weight: .heavy)).tracking(-0.6)
@@ -145,8 +31,13 @@ struct PotTile: View {
             Text(pot.bucket.label).font(.system(size: 12)).foregroundStyle(Palette.muted)
             Text(Fmt.euroShort(pot.cents)).font(.system(size: 13, weight: .bold)).monospacedDigit()
                 .foregroundStyle(Palette.ink)
+            if let note {
+                Text(note).font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(Palette.muted)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
         }
         .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Palette.cardRaised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }

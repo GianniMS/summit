@@ -13,7 +13,7 @@ struct OverviewData {
     var upcoming: [Occurrence]
     var tips: [Tip]
     var dismissedCount: Int
-    var spentThisMonth: [BucketShare]
+    var passive: PassiveIncome
     var today: String
 
     static func load(_ db: AppDatabase, scope: ScopeFilter, today: String = Dates.today()) throws -> OverviewData {
@@ -32,12 +32,11 @@ struct OverviewData {
             // Business tips live in the Business tab.
             tips: try Advisor.tips(db, today: today).filter { $0.category != .business },
             dismissedCount: try db.dismissedTips().count,
-            spentThisMonth: planData.actual,
+            passive: try db.passiveIncome(scope: scope.scope),
             today: today)
     }
 
     var isEmpty: Bool { balances.isEmpty && plan.incomeCents == 0 && forecast.allSatisfy { $0.outCents == 0 } }
-    var expensesCents: Int { plan.fixedCents + plan.subscriptionsCents }
 }
 
 struct OverviewView: View {
@@ -66,14 +65,14 @@ struct OverviewBody: View {
             GettingStarted()
         } else {
             HeroCard(data: data)
+            HealthySplitCard(data: data).fixedSize(horizontal: false, vertical: true)
             // Two columns that each run straight down, so cards never leave gaps between rows.
             HStack(alignment: .top, spacing: Space.gap) {
                 VStack(spacing: Space.gap) {
-                    MoneyFlowCard(months: data.forecast).fixedSize(horizontal: false, vertical: true)
                     HeadsUpPanel(tips: data.tips, dismissedCount: data.dismissedCount).fixedSize(horizontal: false, vertical: true)
                 }
                 VStack(spacing: Space.gap) {
-                    HealthySplitCard(data: data).fixedSize(horizontal: false, vertical: true)
+                    PassiveIncomeCard(passive: data.passive).fixedSize(horizontal: false, vertical: true)
                     UpcomingCard(items: data.upcoming, today: data.today).fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(width: 360)
@@ -84,13 +83,10 @@ struct OverviewBody: View {
 
 // MARK: - Hero
 
-/// Revolut-style top: one centred balance, round quick actions, then this month in three plain numbers.
+/// Revolut-style top: one centred balance and round quick actions.
 struct HeroCard: View {
     @Environment(AppModel.self) private var model
     var data: OverviewData
-
-    private var income: Int { data.plan.incomeCents }
-    private var left: Int { income - data.expensesCents }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -112,46 +108,9 @@ struct HeroCard: View {
                 action("Portfolio", "chart.line.uptrend.xyaxis", .portfolio)
             }
             .padding(.top, 26)
-            month.padding(.top, 30)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 8)
-    }
-
-    private var month: some View {
-        HStack(spacing: Space.gap) {
-            figure("Income", data.plan.incomeCents, sub: "per month")
-            figure("Fixed & subscriptions", data.expensesCents, sub: "per month")
-            Card {
-                VStack(alignment: .leading, spacing: 4) {
-                    Explained(text: Text("Left each month").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.muted),
-                              title: "Left each month", info: Info.incomeVsExpenses)
-                    HStack(alignment: .firstTextBaseline) {
-                        Money(cents: left, size: 28, weight: .bold, showCents: false, tint: left >= 0 ? Palette.ink : Palette.bad)
-                        Spacer()
-                        if income > 0 {
-                            Text("\(Fmt.percent(Double(left) / Double(income) * 100))")
-                                .font(.system(size: 12, weight: .bold)).foregroundStyle(Palette.onAccent)
-                                .padding(.horizontal, 9).padding(.vertical, 4)
-                                .background(left >= 0 ? Palette.accent : Palette.bad, in: Capsule())
-                        }
-                    }
-                    Text(data.plan.bufferMonthsCovered.map { "Buffer covers \(Fmt.months($0))" } ?? "of your income")
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.faint)
-                }
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func figure(_ label: String, _ cents: Int, sub: String) -> some View {
-        Card {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(label).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.muted)
-                Money(cents: cents, size: 28, weight: .bold, showCents: false)
-                Text(sub).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.faint)
-            }
-        }
     }
 
     private func action(_ title: String, _ symbol: String, _ section: Section) -> some View {
@@ -166,101 +125,83 @@ struct HeroCard: View {
     }
 }
 
-// MARK: - Healthy split
+// MARK: - Monthly split
 
 struct HealthySplitCard: View {
     var data: OverviewData
-    @State private var showTransfers = false
     @State private var editing = false
 
     private var plan: MonthlyPlan { data.plan }
 
     var body: some View {
         Card {
-            VStack(alignment: .leading, spacing: 0) {
-                InfoTitle(title: "Healthy split", info: Info.split) {
+            VStack(alignment: .leading, spacing: 14) {
+                InfoTitle(title: "Monthly split", subtitle: "\(Fmt.euroShort(plan.incomeCents)) income a month", info: Info.split) {
                     Button { editing = true } label: { Image(systemName: "slider.horizontal.3") }
-                        .buttonStyle(.plain).foregroundStyle(Palette.muted).help("Targets & pots")
+                        .buttonStyle(.plain).foregroundStyle(Palette.muted).help("Savings & investments")
                 }
-                .padding(.bottom, 6)
-                let savePct = plan.pot(.savings)?.percent ?? 0
-                HStack(alignment: .firstTextBaseline, spacing: 2) {
-                    Text("\(Int(savePct.rounded()))").font(.system(size: 64, weight: .black)).tracking(-3)
-                        .foregroundStyle(Palette.ink)
-                    Text("%").font(.system(size: 28)).foregroundStyle(Palette.faint)
-                    Spacer()
-                    if let p = plan.pot(.savings) { StatusPill(status: p.status) }
-                }
-                .monospacedDigit()
-                Text("of your income can go to savings").font(.system(size: 13)).foregroundStyle(Palette.muted)
-                SplitBar(pots: plan.pots, total: plan.incomeCents).frame(height: 14).padding(.top, 14)
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
-                    ForEach(plan.pots) { PotTile(pot: $0) }
-                }
-                .padding(.top, 14)
-                leisureSoFar.padding(.top, 14)
-                Color.clear.frame(height: 2).padding(.vertical, 12)
-                Button { withAnimation(.snappy) { showTransfers.toggle() } } label: {
-                    HStack {
-                        Text("Monthly transfers").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.ink)
-                        Spacer()
-                        Image(systemName: "chevron.down").rotationEffect(.degrees(showTransfers ? 180 : 0))
-                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
+                HStack(alignment: .center, spacing: 28) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        let savePct = (plan.pot(.savings)?.percent ?? 0) + (plan.pot(.investing)?.percent ?? 0)
+                        HStack(alignment: .firstTextBaseline, spacing: 2) {
+                            Text("\(Int(savePct.rounded()))").font(.system(size: 64, weight: .black)).tracking(-3)
+                                .foregroundStyle(Palette.ink)
+                            Text("%").font(.system(size: 28)).foregroundStyle(Palette.faint)
+                        }
+                        .monospacedDigit()
+                        Text("of your income can go to savings and investments").font(.system(size: 13)).foregroundStyle(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let p = plan.pot(.savings) { StatusPill(status: p.status).padding(.top, 10) }
                     }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(Info.transfers)
-                if showTransfers {
-                    VStack(spacing: 8) {
-                        ForEach(plan.pots) { pot in
-                            HStack(spacing: 10) {
-                                Image(systemName: pot.bucket.symbol).font(.system(size: 12)).foregroundStyle(Palette.bucket(pot.bucket))
-                                    .frame(width: 26, height: 26)
-                                    .background(Palette.bucket(pot.bucket).opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(pot.bucket.label).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.ink)
-                                    Text(pot.account.map { "→ \($0.name)" } ?? "No account linked").font(.system(size: 11))
-                                        .foregroundStyle(Palette.muted)
-                                }
-                                Spacer()
-                                Text(Fmt.euroShort(pot.cents)).font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                                    .foregroundStyle(Palette.ink)
+                    .frame(width: 230, alignment: .leading)
+                    VStack(spacing: 12) {
+                        SplitBar(pots: plan.pots, total: plan.incomeCents).frame(height: 14)
+                        HStack(spacing: 10) {
+                            ForEach([Bucket.savings, .investing, .fixed, .leisure].compactMap { plan.pot($0) }) { pot in
+                                PotTile(pot: pot, note: pot.bucket == .investing ? mixNote(pot.cents) : nil)
                             }
                         }
-                        Text(Info.transfers).font(.system(size: 11)).foregroundStyle(Palette.faint)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.top, 10)
-                    .transition(.opacity)
                 }
             }
         }
         .sheet(isPresented: $editing) { TargetsEditor(data: data.planData) }
     }
 
-    @ViewBuilder private var leisureSoFar: some View {
-        let spent = data.spentThisMonth.filter { $0.bucket == .leisure }.map(\.cents).reduce(0, +)
-        let budget = plan.freeLeisureCents
-        if budget > 0 {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Leisure spent this month").font(.system(size: 12)).foregroundStyle(Palette.muted)
-                    Spacer()
-                    Text("\(Fmt.euroShort(spent)) of \(Fmt.euroShort(budget))").font(.system(size: 12, weight: .medium)).monospacedDigit()
-                        .foregroundStyle(spent > budget ? Palette.bad : Palette.ink)
-                }
-                ProgressTrack(fraction: Double(spent) / Double(budget), tint: spent > budget ? Palette.bad : Palette.leisure, height: 6,
-                              marker: monthFraction(data.today))
-            }
-            .help("From the spending log. The marker shows how far into the month you are. Subscriptions are already taken off the budget.")
+    /// "€144 shares · €46 bonds", once your birth year is known.
+    private func mixNote(_ cents: Int) -> String? {
+        data.planData.settings.investmentMix(cents: cents, today: data.today).map {
+            // Whole euros that still add up to the amount.
+            let bonds = Int((Double($0.bondsCents) / 100).rounded()) * 100
+            return "\(Fmt.euroShort(cents - bonds)) shares · \(Fmt.euroShort(bonds)) bonds"
         }
     }
 }
 
-func monthFraction(_ today: String) -> Double {
-    guard let d = Int(today.suffix(2)), let last = Int(Day.lastDay(ofMonth: Day.month(today)).suffix(2)) else { return 0 }
-    return Double(d) / Double(last)
+/// What your money earns by itself in a year: interest on accounts plus the yield of your holdings.
+struct PassiveIncomeCard: View {
+    @Environment(AppModel.self) private var model
+    var passive: PassiveIncome
+
+    var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                InfoTitle("Yearly passive income", subtitle: "Estimate, at today's balances", info: Info.passive)
+                Money(cents: passive.totalCents, size: 34, showCents: false)
+                Text("about \(Fmt.euroShort(passive.totalCents / 12 / 100 * 100)) a month").font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.faint)
+                HStack(spacing: 8) {
+                    Button { model.section = .accounts } label: {
+                        Chip(symbol: nil, label: "Interest", value: Fmt.euroShort(passive.interestCents / 100 * 100), valueTint: Palette.ink)
+                    }
+                    Button { model.section = .portfolio } label: {
+                        Chip(symbol: nil, label: "Portfolio", value: Fmt.euroShort(passive.portfolioCents / 100 * 100), valueTint: Palette.ink)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
 }
 
 // MARK: - Heads up
@@ -284,7 +225,7 @@ struct HeadsUpPanel: View {
             VStack(alignment: .leading, spacing: 12) {
                 InfoTitle(title: "Heads up", subtitle: subtitle, info: Info.headsUp) {
                     if dismissedCount > 0 {
-                        Button("Restore \(dismissedCount) dismissed") { model.perform { try $0.restoreDismissedTips() } }
+                        Button("Show \(dismissedCount) read") { model.perform { try $0.restoreDismissedTips() } }
                             .buttonStyle(.link).font(.system(size: 12))
                     }
                 }
@@ -341,6 +282,7 @@ struct TipRow: View {
     var isOpen: Bool
     var onToggle: () -> Void
     var onDismiss: () -> Void
+    @State private var hoverRead = false
 
     private var tint: Tone {
         switch tip.level {
@@ -365,31 +307,44 @@ struct TipRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button(action: onToggle) {
-                HStack(spacing: 12) {
-                    Avatar(symbol: symbol)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(tip.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink)
-                        Text(tip.category.label + (tip.level == .warning ? " · needs attention" : ""))
-                            .font(.system(size: 11)).foregroundStyle(Palette.muted)
+            HStack(spacing: 12) {
+                Button(action: onToggle) {
+                    HStack(spacing: 12) {
+                        Avatar(symbol: symbol)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tip.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink)
+                            Text(tip.category.label + (tip.level == .warning ? " · needs attention" : ""))
+                                .font(.system(size: 11)).foregroundStyle(Palette.muted)
+                        }
+                        Spacer()
+                        if let y = tip.yearlyCents, y > 0 {
+                            Text("\(tip.category == .changes ? "+" : "")\(Fmt.euroShort(y))/yr")
+                                .font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                                .foregroundStyle(tip.category == .changes ? Palette.bad : Palette.good)
+                        }
+                        Image(systemName: "chevron.down").rotationEffect(.degrees(isOpen ? 180 : 0))
+                            .font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.faint)
                     }
-                    Spacer()
-                    if let y = tip.yearlyCents, y > 0 {
-                        Text("\(tip.category == .changes ? "+" : "")\(Fmt.euroShort(y))/yr")
-                            .font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                            .foregroundStyle(tip.category == .changes ? Palette.bad : Palette.good)
-                    }
-                    Image(systemName: "chevron.down").rotationEffect(.degrees(isOpen ? 180 : 0))
-                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.faint)
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                Button(action: onDismiss) {
+                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(hoverRead ? Palette.onAccent : Palette.muted)
+                        .frame(width: 28, height: 28)
+                        .background(hoverRead ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.line), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hoverRead = $0 }
+                .help("Mark as read")
+                .accessibilityLabel("Mark as read")
             }
-            .buttonStyle(.plain)
             if isOpen {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(tip.detail).font(.system(size: 12)).foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("Dismiss", action: onDismiss).buttonStyle(QuietButtonStyle())
+                    Button("Mark as read", action: onDismiss).buttonStyle(QuietButtonStyle())
                 }
                 .padding(.leading, 50)
                 .transition(.opacity)

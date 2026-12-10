@@ -8,11 +8,13 @@ Summit is a Mac app that shows the full picture of your money: income, fixed cos
 
 ## What it does
 
-- **Overview**: what comes in, what goes out, what is left each month, and a 12 month money flow.
-- **Healthy split**: compares your spending with a target split (fixed costs, leisure, savings, cushion) and suggests monthly transfers.
+- **Overview**: what comes in, what goes out, and what is left each month.
+- **Growth graphs**: accounts and portfolio each have a graph of their value over time (total or per account / holding), with a yearly passive income estimate.
+- **Monthly split**: you set what goes to savings and investments each month; fixed costs come from your recurring items and leisure is what is left.
 - **Heads up**: tips on price changes, subscriptions to cancel, savings above the €100.000 deposit guarantee, and goals that are behind.
 - **Goals and portfolio**: savings goals with deadlines, holdings, and a box 3 estimate.
 - **Business view**: for an eenmanszaak. VAT per quarter, income tax reserve, and what is safe to take out.
+- **Simulator**: what-if scenarios. Add a house, a new job, a car or anything else and compare your month, your split and your balance over time with how things are now.
 - **Info**: a built-in knowledge base of Dutch money rules and tax deadlines, with sources.
 - **Research** (optional): uses Claude Code to check official sources and update that knowledge base.
 

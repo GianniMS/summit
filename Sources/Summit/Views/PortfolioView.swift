@@ -4,43 +4,36 @@ import SwiftUI
 struct PortfolioView: View {
     @Environment(AppModel.self) private var model
     @State private var holdings: [Holding] = []
-    @State private var goals: [GoalProgress] = []
-    @State private var accounts: [Account] = []
+    @State private var history: [HistorySeries] = []
     @State private var editing: Holding?
-    @State private var editingGoal: Goal?
     @State private var box3: Box3Estimate?
     @State private var settings = PlanSettings()
 
     var body: some View {
         Page {
-            PortfolioBody(holdings: holdings, goals: goals, box3: box3, partner: settings.hasFiscalPartner,
+            PortfolioBody(holdings: holdings, history: history, box3: box3, partner: settings.hasFiscalPartner,
                           onPartner: { on in var s = settings; s.hasFiscalPartner = on; model.perform { try $0.save(s) } },
                           onEdit: { editing = $0 },
-                          onAdd: { editing = Holding(name: "", assetClass: .crypto, quantity: 0, scope: model.scope.scope ?? .personal) },
-                          onEditGoal: { editingGoal = $0 },
-                          onAddGoal: { editingGoal = Goal(name: "", targetCents: 0, priority: (goals.map(\.goal.priority).max() ?? 0) + 1,
-                                                          symbol: "chart.line.uptrend.xyaxis", source: .portfolio) })
+                          onAdd: { editing = Holding(name: "", assetClass: .crypto, quantity: 0, scope: model.scope.scope ?? .personal) })
         }
         .task(id: "\(model.revision)-\(model.scope.rawValue)") {
             guard let db = model.db else { return }
             do {
                 holdings = try db.holdings(scope: model.scope.scope)
-                goals = try Planner(db).plan().goals.filter(\.goal.isPortfolioGoal)
-                accounts = try db.accounts().filter { $0.scope == .personal }
+                history = try db.holdingHistory(scope: model.scope.scope)
                 settings = try Planner(db).settings()
                 box3 = Box3Estimate(balances: try Analytics(db).balances(scope: .personal), holdings: holdings,
                                     facts: try KnowledgeStore(db).facts(), partner: settings.hasFiscalPartner)
             } catch { model.lastError = error.localizedDescription }
         }
         .sheet(item: $editing) { HoldingEditor(holding: $0) }
-        .sheet(item: $editingGoal) { GoalEditor(goal: $0, accounts: accounts, holdings: holdings) }
     }
 }
 
 extension AssetClass {
     var tint: Tone {
         switch self {
-        case .crypto: Palette.cushion
+        case .crypto: Palette.investing
         case .stock: Palette.fixed
         case .etf: Palette.savings
         case .digital: Palette.leisure
@@ -60,16 +53,15 @@ extension AssetClass {
 
 struct PortfolioBody: View {
     var holdings: [Holding]
-    var goals: [GoalProgress] = []
+    var history: [HistorySeries] = []
     var box3: Box3Estimate?
     var partner = false
     var onPartner: (Bool) -> Void = { _ in }
     var onEdit: (Holding) -> Void = { _ in }
     var onAdd: () -> Void = {}
-    var onEditGoal: (Goal) -> Void = { _ in }
-    var onAddGoal: () -> Void = {}
 
     private var summary: PortfolioSummary { PortfolioSummary(holdings) }
+    private var passiveCents: Int { holdings.map(\.passiveYearlyCents).reduce(0, +) }
     private var classes: [AssetClass] { AssetClass.allCases.filter { c in holdings.contains { $0.assetClass == c } } }
 
     var body: some View {
@@ -87,6 +79,8 @@ struct PortfolioBody: View {
                              value: "\(Fmt.euroParts(summary.gainCents, signed: true).whole)" + (summary.gainPercent.map { String(format: " (%+.0f%%)", $0) } ?? ""),
                              valueTint: summary.gainCents >= 0 ? Palette.good : Palette.bad)
                         Chip(symbol: "eurosign", label: "Paid", value: Fmt.euroShort(summary.costCents), valueTint: Palette.ink)
+                        Chip(symbol: nil, label: "Passive estimate", value: "\(Fmt.euroShort(passiveCents / 100 * 100))/yr",
+                             valueTint: passiveCents > 0 ? Palette.good : Palette.muted)
                     }
                     .padding(.top, 12)
                 }
@@ -122,20 +116,9 @@ struct PortfolioBody: View {
 
         if let box3 { Box3Card(e: box3, partner: partner, onPartner: onPartner) }
 
-        Card {
-            VStack(alignment: .leading, spacing: 12) {
-                InfoTitle(title: "Portfolio goals", subtitle: goals.isEmpty ? "Set a target for your portfolio, one asset type or one holding" : nil,
-                          info: "A portfolio goal tracks the value of your whole portfolio, one asset type (e.g. crypto) or one holding, in euros or in units (e.g. 0,1 BTC). It gets part of your monthly savings, like any goal: that's what you'd invest each month to get there.") {
-                    Button(action: onAddGoal) { Label("New portfolio goal", systemImage: "plus") }.buttonStyle(QuietButtonStyle())
-                }
-                if !goals.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 14)], spacing: 14) {
-                        ForEach(goals) { g in
-                            GoalCard(progress: g, holdings: holdings).onTapGesture { onEditGoal(g.goal) }
-                        }
-                    }
-                }
-            }
+        if !history.isEmpty {
+            GrowthCard(title: "Portfolio over time", info: Info.portfolioGrowth, series: history,
+                       passiveHelp: "The yearly yield you filled in on each holding (dividend, staking, sales) times its value today. Price gains aren't counted.")
         }
 
         if holdings.isEmpty {
@@ -214,8 +197,10 @@ struct HoldingEditor: View {
     @State private var quantity: String
     @State private var price: String
     @State private var cost: String
+    @State private var yield: String
 
     init(holding: Holding) {
+        _yield = State(initialValue: holding.yieldPercent == 0 ? "" : String(format: "%g", holding.yieldPercent).replacingOccurrences(of: ".", with: ","))
         _holding = State(initialValue: holding)
         _quantity = State(initialValue: holding.quantity == 0 ? "" : HoldingRow.quantity(holding.quantity))
         _price = State(initialValue: holding.priceCents == 0 ? "" : String(format: "%.2f", Double(holding.priceCents) / 100))
@@ -229,22 +214,28 @@ struct HoldingEditor: View {
             Picker("Type", selection: $holding.assetClass) {
                 ForEach(AssetClass.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
             }
-            TextField("Name", text: $holding.name, prompt: Text(holding.assetClass == .digital ? "e.g. summit.nl domain" : "e.g. Bitcoin"))
+            TextField("Name", text: $holding.name, prompt: Text(holding.assetClass == .digital ? "e.g. summit.nl domain" : "e.g. Bitcoin")).focusHighlight()
             if holding.assetClass != .digital {
-                TextField("Symbol", text: $holding.symbol, prompt: Text("e.g. BTC"))
+                TextField("Symbol", text: $holding.symbol, prompt: Text("e.g. BTC")).focusHighlight()
             }
-            TextField("Where it's held", text: $holding.platform, prompt: Text("e.g. Bitvavo, Ledger, DEGIRO"))
+            TextField("Where it's held", text: $holding.platform, prompt: Text("e.g. Bitvavo, Ledger, DEGIRO")).focusHighlight()
             SwiftUI.Section {
-                TextField("Amount", text: $quantity, prompt: Text(holding.assetClass == .crypto ? "0,05" : "1"))
-                TextField("Current price per unit (€)", text: $price)
+                TextField("Amount", text: $quantity, prompt: Text(holding.assetClass == .crypto ? "0,05" : "1")).focusHighlight()
+                TextField("Current price per unit (€)", text: $price).focusHighlight()
                 HStack {
-                    TextField("Total paid (€)", text: $cost)
+                    TextField("Total paid (€)", text: $cost).focusHighlight()
                     InfoButton("Total paid", Info.costBasis)
                 }
             } footer: {
                 if let q = qty, let p = Amount.cents(price) {
                     Text("Value: \(Fmt.euro(Int((q * Double(p)).rounded())))").foregroundStyle(.secondary)
                 }
+            }
+            SwiftUI.Section {
+                TextField("Yearly yield (%)", text: $yield, prompt: Text("0")).focusHighlight()
+            } footer: {
+                Text("What it pays out per year as a share of its value: dividend, staking rewards, or what a digital asset earns. Leave empty if it pays nothing. Used for the passive income estimate.")
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -264,6 +255,7 @@ struct HoldingEditor: View {
                     h.priceCents = newPrice
                     h.quantity = qty ?? 0
                     h.costBasisCents = Amount.cents(cost) ?? 0
+                    h.yieldPercent = max(0, Double(yield.replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "%", with: "")) ?? 0)
                     h.symbol = h.symbol.uppercased().trimmingCharacters(in: .whitespaces)
                     model.perform { try $0.save(h) }
                     dismiss()

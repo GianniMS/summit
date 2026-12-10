@@ -41,7 +41,7 @@ import Testing
         SplitTarget(bucket: .fixed, targetPercent: 50, isMaximum: true),
         SplitTarget(bucket: .leisure, targetPercent: 25, isMaximum: true),
         SplitTarget(bucket: .savings, targetPercent: 20, isMaximum: false),
-        SplitTarget(bucket: .cushion, targetPercent: 5, isMaximum: true),
+        SplitTarget(bucket: .investing, targetPercent: 5, isMaximum: false),
     ]
 
     func plan(income: Int, fixed: Int, subs: Int, goals: [Goal] = [], balances: [Int64: Int] = [:]) -> MonthlyPlan {
@@ -49,15 +49,36 @@ import Testing
                          goals: goals, balances: balances, settings: PlanSettings(), today: "2026-11-16")
     }
 
-    @Test func surplusAboveLeisureLimitIsSaved() {
+    @Test func leisureIsWhatIsLeft() {
         let p = plan(income: 320000, fixed: 120000, subs: 5000)
         #expect(p.pot(.fixed)?.cents == 120000)
-        #expect(p.pot(.leisure)?.cents == 80000)   // capped at 25%
-        #expect(p.pot(.cushion)?.cents == 16000)
-        #expect(p.pot(.savings)?.cents == 104000)  // 20% + 40k surplus
-        #expect(p.freeLeisureCents == 75000)
+        #expect(p.pot(.savings)?.cents == 64000)    // 20% until an amount is set
+        #expect(p.pot(.investing)?.cents == 16000)  // 5% until an amount is set
+        #expect(p.pot(.leisure)?.cents == 120000)
+        #expect(p.freeLeisureCents == 115000)
         #expect(p.pots.map(\.cents).reduce(0, +) == 320000)
         #expect(p.warnings.isEmpty)
+    }
+
+    @Test func savingsAndInvestmentsAreSetAmounts() {
+        let set = [
+            SplitTarget(bucket: .fixed, targetPercent: 50, isMaximum: true),
+            SplitTarget(bucket: .savings, targetPercent: 20, isMaximum: false, amountCents: 50000),
+            SplitTarget(bucket: .investing, targetPercent: 5, isMaximum: false, amountCents: 30000),
+        ]
+        func make(fixed: Int, subs: Int) -> MonthlyPlan {
+            Planner.makePlan(income: 320000, fixed: fixed, subscriptions: subs, targets: set, accounts: [], goals: [],
+                             balances: [:], settings: PlanSettings(), today: "2026-11-16")
+        }
+        let p = make(fixed: 120000, subs: 5000)
+        #expect(p.pot(.savings)?.cents == 50000 && p.pot(.savings)?.status == .good)
+        #expect(p.pot(.investing)?.cents == 30000 && p.pot(.investing)?.status == .good)
+        #expect(p.pot(.leisure)?.cents == 120000)
+        // Fixed costs too high for the amounts you set: investments give way first, then savings.
+        let tight = make(fixed: 250000, subs: 30000)
+        #expect(tight.pot(.investing)?.cents == 0 && tight.pot(.investing)?.status == .over)
+        #expect(tight.pot(.savings)?.cents == 40000 && tight.pot(.savings)?.status == .over)
+        #expect(tight.pot(.leisure)?.cents == 30000)
     }
 
     @Test func highFixedCostsSqueezeLeisureAndWarn() {
@@ -69,10 +90,10 @@ import Testing
         #expect(p.warnings.contains { $0.contains("Fixed costs take 65%") })
     }
 
-    @Test func subscriptionsAreFundedFromCushionThenSavings() {
+    @Test func subscriptionsAreFundedFromInvestingThenSavings() {
         let p = plan(income: 200000, fixed: 140000, subs: 30000)
-        // leisure would be 10k; needs 30k → cushion 10k → 0, savings 40k → 30k
-        #expect(p.pot(.cushion)?.cents == 0)
+        // leisure would be 10k; needs 30k → investing 10k → 0, savings 40k → 30k
+        #expect(p.pot(.investing)?.cents == 0)
         #expect(p.pot(.savings)?.cents == 30000)
         #expect(p.pot(.leisure)?.cents == 30000)
     }
@@ -229,5 +250,160 @@ import Testing
         #expect(e.baseCents == 7_000_000)
         let p = Box3Estimate(savingsCents: 8_000_000, otherCents: 0, debtsCents: 0, facts: .bundled, partner: true)
         #expect(p.allowanceCents == 11_871_400 && p.taxCents == 0)
+    }
+}
+
+@Suite struct SimulatorTests {
+    let targets = [
+        SplitTarget(bucket: .fixed, targetPercent: 50, isMaximum: true),
+        SplitTarget(bucket: .leisure, targetPercent: 25, isMaximum: true),
+        SplitTarget(bucket: .savings, targetPercent: 20, isMaximum: false),
+        SplitTarget(bucket: .investing, targetPercent: 5, isMaximum: false),
+    ]
+
+    /// €4.000 income, €1.200 rent, €600 other fixed costs, €10.000 on the bank.
+    var input: SimInput {
+        SimInput(items: [
+            RecurringItem(id: 1, name: "Salary", amountCents: 400_000, kind: .income, anchorDate: "2026-01-25"),
+            RecurringItem(id: 2, name: "Rent", amountCents: 120_000, kind: .fixed, anchorDate: "2026-01-01"),
+            RecurringItem(id: 3, name: "Other", amountCents: 60_000, kind: .fixed, anchorDate: "2026-01-01"),
+        ], targets: targets, cashCents: 1_000_000, today: "2026-12-06")
+    }
+
+    @Test func annuityPayment() {
+        let c = ScenarioChange(name: "House", kind: .house, startMonth: "2027-01", priceCents: 30_000_000,
+                               ownMoneyCents: 0, ratePercent: 4, loanMonths: 360)
+        // €300.000 at 4% over 30 years is €1.432,25 a month.
+        #expect(c.loanPaymentCents == 143_225)
+        var free = c; free.ratePercent = 0
+        #expect(free.loanPaymentCents == 83_333)
+        var cash = c; cash.loanMonths = 0
+        #expect(cash.loanCents == 0 && cash.upfrontCents == 30_000_000)
+    }
+
+    @Test func nothingSwitchedOnMatchesToday() {
+        let off = ScenarioChange(name: "Car", kind: .car, isOn: false, startMonth: "2027-01", priceCents: 2_000_000)
+        let r = Simulator.run(input, changes: [off], months: 12)
+        #expect(r.scenario == r.baseline && r.findings.isEmpty && r.verdict == .fits)
+        // Leisure is what's left and is spent, €200 is invested: the €800 savings stays on the bank each month.
+        #expect(r.months.count == 13 && r.months[0].baselineCents == 1_000_000)
+        #expect(r.months[12].baselineCents == 1_000_000 + 12 * 80_000)
+        #expect(r.months.allSatisfy { $0.baselineCents == $0.scenarioCents })
+    }
+
+    @Test func newJobReplacesTheOldSalary() {
+        let job = ScenarioChange(name: "Job", kind: .job, startMonth: "2027-03", monthlyIncomeCents: 500_000, replacesId: 1)
+        #expect(job.monthlyNetCents(items: input.items) == 100_000)
+        let r = Simulator.run(input, changes: [job], months: 12)
+        #expect(r.scenario.incomeCents == 500_000 && r.scenarioLeftCents - r.baselineLeftCents == 100_000)
+        // Same as today until March.
+        #expect(r.months[2].scenarioCents == r.months[2].baselineCents)
+        #expect(r.months[3].scenarioCents > r.months[3].baselineCents)
+        #expect(r.verdict == .fits)
+    }
+
+    @Test func houseTakesOwnMoneyOnceAndSwapsRentForMortgage() {
+        let house = ScenarioChange(name: "House", kind: .house, startMonth: "2027-01", priceCents: 30_000_000,
+                                   ownMoneyCents: 500_000, oneOffCents: 300_000, ratePercent: 4, loanMonths: 360,
+                                   monthlyCostCents: 10_000, replacesId: 2)
+        #expect(house.upfrontCents == 800_000)
+        let r = Simulator.run(input, changes: [house], months: 12)
+        #expect(r.scenario.fixedCents == 60_000 + 10_000 + house.loanPaymentCents)
+        // January: the upfront money leaves and the first new month is added.
+        #expect(r.months[1].scenarioCents == 1_000_000 - 800_000 + Simulator.net(r.scenario))
+        #expect(r.findings.contains { if case .bufferThin = $0 { true } else { false } })
+        #expect(r.verdict == .tight)
+    }
+
+    @Test func tooExpensiveDoesNotFit() {
+        let car = ScenarioChange(name: "Car", kind: .car, startMonth: "2027-01", priceCents: 9_000_000, ownMoneyCents: 2_000_000,
+                                 ratePercent: 8, loanMonths: 24, monthlyCostCents: 30_000)
+        let r = Simulator.run(input, changes: [car], months: 60)
+        #expect(r.verdict == .doesNotFit)
+        #expect(r.findings.contains { if case .runsOut = $0 { true } else { false } })
+        // After two years the loan is paid off and the balance climbs again.
+        #expect(r.months[60].scenarioCents > r.months[30].scenarioCents)
+    }
+
+    @Test func changesAreStored() throws {
+        let db = try AppDatabase.inMemory()
+        try db.save(ScenarioChange(name: "Car", kind: .car, startMonth: "2027-01", priceCents: 2_000_000, loanMonths: 60))
+        var c = try db.scenarioChanges()[0]
+        c.isOn = false
+        try db.save(c)
+        #expect(try db.scenarioChanges().map(\.isOn) == [false])
+        _ = try Planner(db).simInput()
+        try db.deleteScenarioChange(id: c.id!)
+        #expect(try db.scenarioChanges().isEmpty)
+    }
+}
+
+@Suite struct HistoryTests {
+    @Test func totalCarriesTheLastKnownValueForward() {
+        let a = [HistoryPoint(date: "2026-01-01", cents: 100), HistoryPoint(date: "2026-03-01", cents: 300)]
+        let b = [HistoryPoint(date: "2026-02-01", cents: 50)]
+        #expect(History.total([a, b]).map(\.cents) == [100, 150, 350])
+    }
+
+    @Test func savingAHoldingAddsAPointAndAccountsKeepTheirBalances() throws {
+        let db = try AppDatabase.inMemory()
+        var h = Holding(name: "VWRL", symbol: "VWRL", assetClass: .etf, quantity: 10, costBasisCents: 100_000, priceCents: 10_000, yieldPercent: 2)
+        try db.save(h, on: "2026-10-01")
+        h = try db.holdings()[0]
+        h.priceCents = 9_000   // the price dropped
+        try db.save(h, on: "2026-11-01")
+        h.quantity = 20; h.costBasisCents = 190_000; h.priceCents = 11_000   // bought more, price recovered
+        try db.save(h, on: "2026-12-01")
+        let p = try db.holdingHistory(scope: nil)
+        #expect(p.map(\.id) == ["total", "holding-\(h.id!)"])
+        #expect(p[0].points.map(\.cents) == [100_000, 90_000, 220_000])
+        #expect(p[0].paid.map(\.cents) == [100_000, 100_000, 190_000])
+        #expect(p[0].passiveYearlyCents == 4_400)
+
+        let savings = try db.addAccount(name: "Savings", institution: .knab, scope: .personal, interestRate: 2, balanceCents: nil)
+        let card = try db.addAccount(name: "Card", institution: .ing, scope: .personal, isLiability: true, balanceCents: nil)
+        try db.setManualBalance(accountId: savings.id!, cents: 500_000, date: "2026-10-01")
+        try db.setManualBalance(accountId: savings.id!, cents: 600_000, date: "2026-12-01")
+        try db.setManualBalance(accountId: card.id!, cents: 50_000, date: "2026-11-01")
+        let a = try db.accountHistory(scope: .personal)
+        #expect(a[0].points.map(\.cents) == [500_000, 450_000, 550_000])
+        #expect(a[0].passiveYearlyCents == 12_000)
+        #expect(try db.passiveIncome(scope: .personal) == PassiveIncome(interestCents: 12_000, portfolioCents: 4_400))
+    }
+
+    @Test func goalsOnTheSameSourceAreFilledOneAtATime() {
+        let goals = [
+            Goal(id: 1, name: "Trip", targetCents: 300_000, accountId: 7, priority: 1),
+            Goal(id: 2, name: "Bike", targetCents: 200_000, accountId: 7, priority: 2),
+            Goal(id: 3, name: "Laptop", targetCents: 200_000, priority: 3),
+        ]
+        func plan(_ balance: Int) -> MonthlyPlan {
+            Planner.makePlan(income: 300_000, fixed: 100_000, subscriptions: 0, targets: [], accounts: [], goals: goals,
+                             balances: [7: balance], settings: PlanSettings(), today: "2026-11-16")
+        }
+        let p = plan(100_000)
+        #expect(p.goals[0].allocatedCents == 60_000 && p.goals[0].waitsFor == nil)
+        #expect(p.goals[1].allocatedCents == 0 && p.goals[1].waitsFor == "Trip")
+        #expect(p.goals[2].waitsFor == nil)
+        // Once the first is reached, the next one on that account becomes the active one.
+        let next = plan(350_000)
+        #expect(next.goals[0].remainingCents == 0 && next.goals[1].waitsFor == nil && next.goals[1].allocatedCents == 60_000)
+        // The balance is counted once: 300k fills the trip, the other 50k is the bike's.
+        #expect(next.goals.map(\.savedCents) == [300_000, 50_000, 0])
+    }
+}
+
+@Suite struct InvestmentMixTests {
+    @Test func yourAgeInBonds() throws {
+        var s = PlanSettings()
+        #expect(s.bondPercent(today: "2026-12-11") == nil)
+        s.birthYear = 2002
+        #expect(s.bondPercent(today: "2026-12-11") == 24)
+        let mix = s.investmentMix(cents: 10_000, today: "2026-12-11")
+        #expect(mix?.bondsCents == 2_400 && mix?.sharesCents == 7_600)
+        #expect(s.bondPercent(today: "2027-01-01") == 25)
+        let db = try AppDatabase.inMemory()
+        try db.save(s)
+        #expect(try Planner(db).settings().birthYear == 2002)
     }
 }

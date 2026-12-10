@@ -16,6 +16,14 @@ public enum DemoData {
         let bunq = try db.addAccount(name: "bunq Zakelijk", institution: .bunq, scope: .business, balanceCents: 1_845_000)
         let btw = try db.addAccount(name: "bunq BTW-reserve", institution: .bunq, scope: .business, balanceCents: 310_000)
         _ = btw
+        // Half a year of balances, so the accounts graph has something to show.
+        for (account, past) in [(ing, [188_000, 240_500, 201_300, 226_000, 195_400, 231_800]),
+                                (knab, [520_000, 566_000, 612_000, 668_000, 705_000, 742_000]),
+                                (revolut, [22_000, 41_000, 18_500, 36_000, 27_400, 33_900])] {
+            for (i, cents) in past.enumerated() {
+                try db.setManualBalance(accountId: account.id!, cents: cents, date: Day.add(days: -30 * (6 - i), to: today))
+            }
+        }
 
         let personal: [(String, Int, RecurringKind, Interval, String, Bool)] = [
             ("Owner withdrawal (bunq → ING)", 380_000, .income, .monthly, day(25), false),
@@ -72,7 +80,6 @@ public enum DemoData {
             case .fixed: targets[i].linkedAccountId = ing.id
             case .leisure: targets[i].linkedAccountId = revolut.id
             case .savings: targets[i].linkedAccountId = knab.id
-            case .cushion: targets[i].linkedAccountId = ing.id
             default: break
             }
         }
@@ -93,9 +100,23 @@ public enum DemoData {
         try db.save(Holding(name: "Ethereum", symbol: "ETH", assetClass: .crypto, quantity: 0.4, costBasisCents: 115_000,
                             priceCents: 265_000, platform: "Bitvavo", priceDate: Day.add(days: -40, to: today)))
         try db.save(Holding(name: "Vanguard FTSE All-World", symbol: "VWRL", assetClass: .etf, quantity: 18, costBasisCents: 198_000,
-                            priceCents: 12_480, platform: "DEGIRO", priceDate: today))
+                            priceCents: 12_480, platform: "DEGIRO", priceDate: today, yieldPercent: 1.8))
         try db.save(Holding(name: "Notion template shop", assetClass: .digital, quantity: 1, costBasisCents: 40_000,
-                            priceCents: 150_000, platform: "Gumroad", priceDate: today))
+                            priceCents: 150_000, platform: "Gumroad", priceDate: today, yieldPercent: 12))
+        // Earlier values: prices move up and down while money is added along the way.
+        let past: [String: [(value: Int, paid: Int)]] = [
+            "BTC": [(118_000, 120_000), (171_000, 150_000), (149_000, 150_000), (236_000, 210_000), (298_000, 210_000), (322_000, 210_000)],
+            "ETH": [(96_000, 115_000), (88_000, 115_000), (121_000, 115_000), (109_000, 115_000), (101_000, 115_000)],
+            "VWRL": [(98_000, 100_000), (124_000, 125_000), (151_000, 150_000), (169_000, 175_000), (204_000, 198_000), (219_000, 198_000)],
+            "": [(40_000, 40_000), (60_000, 40_000), (90_000, 40_000), (120_000, 40_000), (150_000, 40_000)],
+        ]
+        for h in try db.holdings() {
+            let rows = past[h.symbol] ?? []
+            for (i, r) in rows.enumerated() {
+                try db.recordHoldingValue(holdingId: h.id!, date: Day.add(days: -30 * (rows.count - i), to: today),
+                                          valueCents: r.value, costBasisCents: r.paid)
+            }
+        }
 
         let btcId = try db.holdings().first { $0.symbol == "BTC" }?.id
         try db.save(Goal(name: "€15k invested", targetCents: 1_500_000, deadline: "2027-12-31", priority: 3,
@@ -104,6 +125,15 @@ public enum DemoData {
             try db.save(Goal(name: "Own 0,1 BTC", targetCents: 0, priority: 4, symbol: "bitcoinsign.circle",
                              source: .holding(btcId), targetUnits: 0.1))
         }
+
+        // Simulator: two what-ifs to play with
+        let items = try Planner(db).recurring(scope: .personal)
+        try db.save(ScenarioChange(name: "Buy a house", kind: .house, startMonth: Day.add(months: 6, toMonth: month),
+                                   priceCents: 32_000_000, ownMoneyCents: 300_000, oneOffCents: 250_000, ratePercent: 3.8,
+                                   loanMonths: 360, monthlyCostCents: 18_000,
+                                   replacesId: items.first { $0.name == "Rent" }?.id))
+        try db.save(ScenarioChange(name: "More income from the business", kind: .job, startMonth: Day.add(months: 3, toMonth: month),
+                                   monthlyIncomeCents: 450_000, replacesId: items.first { $0.kind == .income }?.id))
 
         // A few hand-logged expenses this month
         let cats = try db.categories()

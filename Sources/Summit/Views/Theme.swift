@@ -33,7 +33,7 @@ extension Color {
 struct ThemeSpec {
     var id: ThemeID
     var canvas, card, cardRaised, line, ink, muted, faint: Tone
-    var fixed, leisure, savings, cushion, income: Tone
+    var fixed, leisure, savings, investing, income: Tone
 }
 
 enum ThemeID: String, CaseIterable, Identifiable {
@@ -44,7 +44,7 @@ enum ThemeID: String, CaseIterable, Identifiable {
         ThemeSpec(id: self, canvas: Tone(0xFFFFFF, 0x0A0A0B), card: Tone(0xF4F4F2, 0x161618), cardRaised: Tone(0xFFFFFF, 0x222225),
                   line: Tone(0xE6E6E2, 0x2A2A2E), ink: Tone(0x0A0A0B, 0xF6F6F3), muted: Tone(0x6B6C70, 0x9A9BA0), faint: Tone(0xAEAFB3, 0x5C5D62),
                   fixed: Tone(0x0A0A0B, 0xF6F6F3), leisure: Tone(0x8E8F94, 0x8E8F94), savings: Tone(0x4FE000, 0x66FF00),
-                  cushion: Tone(0xD2D2CE, 0x45454A), income: Tone(0x0A0A0B, 0xF6F6F3))
+                  investing: Tone(0xD2D2CE, 0x45454A), income: Tone(0x0A0A0B, 0xF6F6F3))
     }
 }
 
@@ -65,7 +65,7 @@ enum Palette {
     static var fixed: Tone { ThemeStore.current.fixed }
     static var leisure: Tone { ThemeStore.current.leisure }
     static var savings: Tone { ThemeStore.current.savings }
-    static var cushion: Tone { ThemeStore.current.cushion }
+    static var investing: Tone { ThemeStore.current.investing }
     static var income: Tone { ThemeStore.current.income }
 
     static let good = Tone(0x1C9E00, 0x66FF00)
@@ -84,7 +84,7 @@ enum Palette {
         case .fixed: fixed
         case .leisure: leisure
         case .savings: savings
-        case .cushion: cushion
+        case .investing: investing
         case .income: income
         default: Tone(0x9AA0AC, 0x6B7080)
         }
@@ -133,7 +133,7 @@ extension Bucket {
         case .fixed: "house"
         case .leisure: "sparkles"
         case .savings: "leaf"
-        case .cushion: "shield"
+        case .investing: "chart.line.uptrend.xyaxis"
         case .income: "arrow.down.left"
         default: "circle"
         }
@@ -143,7 +143,7 @@ extension Bucket {
         case .fixed: "Rent, energy, insurance, groceries"
         case .leisure: "Going out, hobbies, subscriptions"
         case .savings: "Toward your goals"
-        case .cushion: "Unplanned costs and gifts"
+        case .investing: "Stocks, ETFs and crypto"
         default: ""
         }
     }
@@ -517,20 +517,23 @@ extension InfoTitle where Trailing == EmptyView {
 /// Explanations used by the info buttons, kept in one place.
 enum Info {
     static let balance = "The latest balance of each bank account in this scope. Update balances under Accounts. Net worth adds your portfolio and subtracts debts."
-    static let incomeVsExpenses = "Your recurring income compared with your recurring expenses (fixed costs + subscriptions), as a monthly average. Yearly bills count as 1/12 per month. What's left is split over leisure, savings and a cushion."
-    static let split = "Every euro of personal income gets a job. Fixed costs should stay under 50%, leisure under 25%, at least 20% goes to savings and about 5% is a cushion for the unexpected. Based on the 50/30/20 rule, adjusted to Nibud guidance. Anything above the leisure limit is saved automatically."
-    static let transfers = "Move these amounts when your income arrives. Link each pot to an account (for example Knab for savings, Revolut for leisure) with Targets & pots."
-    static let headsUp = "Tips based on your own numbers: price changes, cheaper ways to pay for subscriptions, idle money, split warnings and more. Expand a tip for details or dismiss it if it doesn't apply. Prices of other providers aren't checked online yet."
+    static let incomeVsExpenses = "Your recurring income compared with your recurring expenses (fixed costs + subscriptions), as a monthly average. Yearly bills count as 1/12 per month. What's left is split over leisure, savings and investments."
+    static let split = "Where a month of personal income goes. You set an amount for savings and for investments with the sliders button. Fixed costs come from the recurring items you entered, and leisure is whatever is left (subscriptions come out of it). Until you set an amount, savings is 20% and investments 5% of your income. If there isn't enough left for your subscriptions, investments shrink first, then savings. Fill in your birth year there too, and the investments tile shows how to divide that amount over shares and bonds: your age as the percentage in bonds, the rest in shares."
+    static let passive = "Money your money makes without you working for it, per year: the interest rate of each account times its balance, plus the yearly yield you filled in on holdings (dividend, staking, sales of a digital asset). Price gains are not counted: they aren't income until you sell. An estimate before tax."
+    static let accountGrowth = "Each balance you enter or import is kept with its date. The line connects them, so you see how an account or all of them together grow. Between two updates the last balance counts."
+    static let portfolioGrowth = "Every time you save a holding (new price, bought more), its value that day is stored. Prices move, so the green line goes up and down; the dotted line is what you paid in total. The gap between them is your gain or loss. Update prices regularly, for example monthly, for a truer line."
+    static let headsUp = "Tips based on your own numbers: price changes, cheaper ways to pay for subscriptions, idle money, split warnings and more. Expand a tip for details, or tick it off to mark it as read so it leaves the list. Prices of other providers aren't checked online yet."
     static let comingUp = "Income and expenses due in the next 30 days, from the dates you entered."
-    static let moneyFlow = "Each bar is one month's planned spending: fixed costs and subscriptions on their real due dates, plus the leisure and cushion budget. The dotted line is income. The gap between bar and line is what you keep."
     static let buffer = "An emergency buffer covers a few months of fixed costs and subscriptions (Nibud advises 3 to 6). Savings go here first; goals only get money once the buffer is full."
     static let goalPriority = "When there isn't enough savings for every goal, lower priority numbers get money first. Goals with a deadline get what they need per month; goals without one share what's left."
     static let portfolio = "Things you own outside bank accounts. Prices are entered by hand for now. Value is quantity × current price; gain compares that with what you paid in total (cost basis)."
     static let costBasis = "The total amount you paid for this holding, including fees. Used to calculate gain or loss."
-    static let spendingLog = "Actual spending, logged by hand or imported from a bank statement (CSV from ING, Revolut, Knab or bunq). Leisure and cushion spending is compared with this month's pots on the overview."
+    static let spendingLog = "Actual spending, logged by hand or imported from a bank statement (CSV from ING, Revolut, Knab or bunq). Each entry counts towards its pot in the monthly split."
     static let safeToDraw = "This year's profit minus the income tax reserve, minus what you've already transferred to yourself. Taking out more risks a tax bill you can't pay."
     static let keepOnBunq = "VAT you've charged but not yet paid (current quarter, plus last quarter until its deadline) and the income tax reserve should stay on the business account."
     static let vat = "VAT you charged on invoices minus VAT you paid on business costs. The return is due at the end of the month after each quarter."
+    static let simulator = "A sandbox: nothing here changes your real numbers. Add what-ifs, switch them on and off, and compare your month and your balance with how things are now."
+    static let simBalance = "Starts at today's balance on your personal accounts. Each month adds your income minus fixed costs, the full leisure budget and what the plan invests, using monthly averages. One-off amounts leave in the month a change starts. Interest on savings, investment returns and tax effects (such as mortgage interest deduction) are not included."
     static let subscriptionToggle = "Subscriptions are expenses you choose (streaming, gym, software). They count towards your leisure budget instead of fixed costs."
 }
 
@@ -554,4 +557,44 @@ struct Avatar: View {
         .foregroundStyle(filled ? Palette.onAccent : Palette.ink)
         .frame(width: size, height: size)
     }
+}
+
+/// Small on/off switch in the app's own colours: neon green when on.
+struct PillToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { withAnimation(.snappy(duration: 0.18)) { configuration.isOn.toggle() } } label: {
+            Capsule().fill(configuration.isOn ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.line))
+                .frame(width: 36, height: 22)
+                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                    Circle().fill(configuration.isOn ? AnyShapeStyle(Palette.onAccent) : AnyShapeStyle(Palette.muted))
+                        .frame(width: 16, height: 16).padding(3)
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
+    }
+}
+
+/// Grouped forms draw text fields without a border, so the active one gets a green outline and a soft fill.
+private struct FocusHighlight: ViewModifier {
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Palette.accent.opacity(focused ? 0.14 : 0))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Palette.accent.opacity(focused ? 1 : 0), lineWidth: 2))
+                    .padding(.horizontal, -8).padding(.vertical, -5)
+                    .animation(.easeOut(duration: 0.12), value: focused)
+            }
+    }
+}
+
+extension View {
+    /// Marks a text field clearly while it has keyboard focus.
+    func focusHighlight() -> some View { modifier(FocusHighlight()) }
 }

@@ -345,7 +345,7 @@ public enum Advisor {
         let p = i.plan
         guard p.incomeCents > 0 else {
             return [Tip(id: "no-income", category: .split, level: .warning, title: "Add your income",
-                        detail: "The healthy split and transfer advice need your monthly income. Add it under Income & Expenses.")]
+                        detail: "The monthly split and transfer advice need your monthly income. Add it under Income & Expenses.")]
         }
         if let fixed = p.pot(.fixed), fixed.status == .over {
             let biggest = i.items.filter { $0.kind == .fixed && $0.isActive && $0.scope == .personal }

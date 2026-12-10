@@ -4,16 +4,17 @@ import SwiftUI
 struct AccountsView: View {
     @Environment(AppModel.self) private var model
     @State private var rows: [AccountBalance] = []
+    @State private var history: [HistorySeries] = []
     @State private var editing: AccountBalance?
     @State private var adding = false
 
     var body: some View {
         Page {
-            AccountsBody(rows: rows, scope: model.scope, onEdit: { editing = $0 }, onAdd: { adding = true })
+            AccountsBody(rows: rows, history: history, scope: model.scope, onEdit: { editing = $0 }, onAdd: { adding = true })
         }
         .task(id: "\(model.revision)-\(model.scope.rawValue)") {
             guard let db = model.db else { return }
-            do { rows = try Analytics(db).balances(scope: model.scope.scope) } catch { model.lastError = error.localizedDescription }
+            do { rows = try Analytics(db).balances(scope: model.scope.scope); history = try db.accountHistory(scope: model.scope.scope) } catch { model.lastError = error.localizedDescription }
         }
         .sheet(item: $editing) { r in AccountEditor(account: r.account, balance: r.balanceCents) }
         .sheet(isPresented: $adding) {
@@ -25,6 +26,7 @@ struct AccountsView: View {
 
 struct AccountsBody: View {
     var rows: [AccountBalance]
+    var history: [HistorySeries] = []
     var scope: ScopeFilter
     var onEdit: (AccountBalance) -> Void = { _ in }
     var onAdd: () -> Void = {}
@@ -86,6 +88,10 @@ struct AccountsBody: View {
                 .onTapGesture { onEdit(r) }
             }
         }
+        if !history.isEmpty {
+            GrowthCard(title: "Balance over time", info: Info.accountGrowth, series: history,
+                       passiveHelp: "Interest per year: each account's interest rate times its balance today. Set the rate by editing an account.")
+        }
     }
 }
 
@@ -136,15 +142,15 @@ struct AccountEditor: View {
 
     var body: some View {
         Form {
-            TextField("Name", text: $account.name, prompt: Text("e.g. Knab Spaarrekening"))
+            TextField("Name", text: $account.name, prompt: Text("e.g. Knab Spaarrekening")).focusHighlight()
             Picker("Bank", selection: $account.institution) {
                 ForEach(Institution.selectable + (Institution.selectable.contains(account.institution) ? [] : [account.institution])) {
                     Text($0.label).tag($0)
                 }
             }
             .disabled(account.id != nil)
-            TextField("Current balance (€)", text: $balanceText)
-            TextField("Interest rate (%)", value: $account.interestRate, format: .number)
+            TextField("Current balance (€)", text: $balanceText).focusHighlight()
+            TextField("Interest rate (%)", value: $account.interestRate, format: .number).focusHighlight()
             Toggle("This is a debt (credit card, loan)", isOn: $account.isLiability)
         }
         .formStyle(.grouped)

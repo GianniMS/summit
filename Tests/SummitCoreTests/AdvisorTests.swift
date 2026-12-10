@@ -7,7 +7,7 @@ import Testing
         SplitTarget(bucket: .fixed, targetPercent: 50, isMaximum: true),
         SplitTarget(bucket: .leisure, targetPercent: 25, isMaximum: true),
         SplitTarget(bucket: .savings, targetPercent: 20, isMaximum: false),
-        SplitTarget(bucket: .cushion, targetPercent: 5, isMaximum: true),
+        SplitTarget(bucket: .investing, targetPercent: 5, isMaximum: false),
     ]
 
     func input(income: Int = 380_000, items: [RecurringItem] = [], balances: [AccountBalance] = [],
@@ -63,13 +63,13 @@ import Testing
     }
 
     @Test func idleCashUsesYourBestRate() {
-        // Plan: fixed 100k, leisure 95k → keep ~195k on current; 500k there → ~305k idle → 300k rounded.
+        // Plan: fixed 100k, leisure 185k (what's left) → keep 285k on current; 500k there → 215k idle → 210k rounded.
         let rent = RecurringItem(id: 1, name: "Rent", amountCents: 100_000, kind: .fixed, anchorDate: "2026-01-01")
         let tips = Advisor.tips(input(items: [rent], balances: [
             account(1, "ING", rate: nil, cents: 500_000), account(2, "Knab", rate: 2, cents: 100_000),
         ]))
         let idle = tips.first { $0.id.hasPrefix("idle-") }
-        #expect(idle?.yearlyCents == 6_000)
+        #expect(idle?.yearlyCents == 4_200)
         #expect(idle?.detail.contains("Knab") == true)
     }
 

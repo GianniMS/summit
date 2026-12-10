@@ -85,16 +85,56 @@ struct MoneyBody: View {
     var body: some View {
         let income = data.monthly(.income)
         let expenses = data.monthly(.fixed) + data.monthly(.subscription)
-        Flow(spacing: 18, lineSpacing: 18) {
-            summary("Income", income, data.yearly(.income), Palette.income).frame(width: 280)
-            summary("Expenses", expenses, data.yearly(.fixed) + data.yearly(.subscription), Palette.fixed).frame(width: 280)
-            summary("Left over", income - expenses, (income - expenses) * 12, Palette.savings).frame(width: 280)
+        HStack(alignment: .top, spacing: 18) {
+            summary("Income", income, data.yearly(.income), Palette.income).frame(width: 250)
+            summary("Expenses", expenses, data.yearly(.fixed) + data.yearly(.subscription), Palette.fixed).frame(width: 250)
+            leftOver(income: income, fixed: data.monthly(.fixed), subscriptions: data.monthly(.subscription))
         }
+        .fixedSize(horizontal: false, vertical: true)
         if tab == .income {
             section(.income, title: "Income", info: "Regular money coming in. For your business income, add the owner withdrawal you pay yourself each month, not the business revenue.")
         } else {
             section(.fixed, title: "Fixed costs", info: "Costs you can't easily skip: rent, energy, insurance, phone, municipal taxes, transport and a groceries budget. They should stay under 50% of income.")
             section(.subscription, title: "Subscriptions", info: Info.subscriptionToggle)
+        }
+    }
+
+    /// One bar the width of your income: what the fixed costs and subscriptions take, and what stays.
+    private func leftOver(income: Int, fixed: Int, subscriptions: Int) -> some View {
+        let left = income - fixed - subscriptions
+        let parts: [(String, Int, Tone)] = [("Fixed costs", fixed, Palette.fixed), ("Subscriptions", subscriptions, Palette.leisure),
+                                            ("Left over", max(0, left), Palette.savings)]
+        let total = max(1, parts.map(\.1).reduce(0, +))
+        let visible = parts.filter { $0.1 > 0 }
+        return Card {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    HStack(spacing: 8) {
+                        RoundedRectangle(cornerRadius: 3).fill(Palette.savings).frame(width: 10, height: 10)
+                        Text("Left over").font(.system(size: 13)).foregroundStyle(Palette.muted)
+                    }
+                    Spacer()
+                    Text(income > 0 ? "\(Fmt.percent(Double(left) / Double(income) * 100)) of income" : "")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(left >= 0 ? Palette.muted : Palette.bad)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Money(cents: left, size: 28, tint: left < 0 ? Palette.bad : Palette.ink)
+                    Text("per month · \(Fmt.euroShort(left * 12)) a year").font(.system(size: 12)).foregroundStyle(Palette.muted)
+                }
+                GeometryReader { geo in
+                    HStack(spacing: 3) {
+                        ForEach(visible, id: \.0) { p in
+                            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(p.2)
+                                .frame(width: max(6, (geo.size.width - CGFloat(visible.count - 1) * 3) * CGFloat(p.1) / CGFloat(total)))
+                                .help("\(p.0): \(Fmt.euroShort(p.1))")
+                        }
+                    }
+                }
+                .frame(height: 14)
+                HStack(spacing: 14) {
+                    ForEach(parts, id: \.0) { p in LegendDot(label: "\(p.0) \(Fmt.euroShort(p.1))", tint: p.2) }
+                }
+            }
         }
     }
 

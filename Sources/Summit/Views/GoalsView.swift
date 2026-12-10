@@ -93,11 +93,7 @@ struct GoalCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
-                    if g.remainingCents == 0 {
-                        StatusPill(status: .good, label: "Reached")
-                    } else if !g.isOnTrack {
-                        StatusPill(status: .warning, label: "Behind")
-                    }
+                    if g.remainingCents == 0 { StatusPill(status: .good, label: "Reached") }
                 }
                 HStack(alignment: .firstTextBaseline) {
                     if let units = g.goal.targetUnits, let h = holding {
@@ -136,7 +132,8 @@ struct GoalCard: View {
     @ViewBuilder private var gets: some View {
         if progress.remainingCents > 0 {
             Chip(symbol: "arrow.down.to.line", label: "Gets",
-                 value: progress.allocatedCents > 0 ? Fmt.euroShort(progress.allocatedCents) + "/mo" : "nothing yet",
+                 value: progress.allocatedCents > 0 ? Fmt.euroShort(progress.allocatedCents) + "/mo"
+                     : (progress.waitsFor.map { "nothing yet · after \($0)" } ?? "nothing yet"),
                  valueTint: progress.allocatedCents > 0 ? Palette.savings : Palette.muted)
         } else {
             Chip(symbol: "checkmark", label: "Reached", value: nil)
@@ -222,7 +219,7 @@ struct GoalEditor: View {
 
     var body: some View {
         Form {
-            TextField("Name", text: $goal.name, prompt: Text(kind.isPortfolio ? "e.g. €25k invested" : "e.g. Japan trip"))
+            TextField("Name", text: $goal.name, prompt: Text(kind.isPortfolio ? "e.g. €25k invested" : "e.g. Japan trip")).focusHighlight()
             Picker("Icon", selection: $goal.symbol) {
                 ForEach(Self.symbols, id: \.self) { Image(systemName: $0).tag($0) }
             }
@@ -233,7 +230,7 @@ struct GoalEditor: View {
                 }
                 switch kind {
                 case .manual:
-                    TextField("Saved so far (€)", text: $savedText)
+                    TextField("Saved so far (€)", text: $savedText).focusHighlight()
                 case .account:
                     Picker("Account", selection: $accountId) {
                         ForEach(accounts) { a in Text(a.name).tag(Int64?.some(a.id!)) }
@@ -278,16 +275,16 @@ struct GoalEditor: View {
                     }
                 }
                 if goal.isBuffer && !kind.isPortfolio {
-                    Text("The target is your monthly fixed costs + subscriptions × the buffer months (set under Healthy split → Targets & pots on the Overview).")
+                    Text("The target is your monthly fixed costs + subscriptions × the buffer months (set under Monthly split → Savings & investments on the Overview).")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     if usesUnits {
-                        TextField("Target amount", text: $unitsText, prompt: Text("e.g. 0,1"))
+                        TextField("Target amount", text: $unitsText, prompt: Text("e.g. 0,1")).focusHighlight()
                         if let u = units, let h = holding {
                             Text("Worth \(Fmt.euro(Int((u * Double(h.priceCents)).rounded()))) at today's price.").font(.caption).foregroundStyle(.secondary)
                         }
                     } else {
-                        TextField("Target (€)", text: $targetText)
+                        TextField("Target (€)", text: $targetText).focusHighlight()
                     }
                     Toggle("Deadline", isOn: $hasDeadline)
                     if hasDeadline { DatePicker("By", selection: $deadline, displayedComponents: .date) }
