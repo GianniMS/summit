@@ -66,13 +66,13 @@ public enum Institution: String, Codable, CaseIterable, Identifiable, Sendable, 
     }
 }
 
-/// Where a category's money belongs in the healthy split.
+/// Where a category's money belongs in the monthly split.
 public enum Bucket: String, Codable, CaseIterable, Identifiable, Sendable, DatabaseValueConvertible {
     case income       // salary, refunds, interest
     case fixed        // vaste lasten incl. groceries & transport
     case leisure      // eating out, hobbies, travel, chosen subscriptions
-    case cushion      // unplanned / gifts / fees
     case savings      // money leaving to external savings/pension products
+    case investing    // money put into stocks, ETFs, crypto
     case business     // business costs (only meaningful in business scope)
     case transfer     // between own accounts in the same scope — ignored
     case ownerDraw    // between business and personal — income for personal, neutral for business
@@ -83,8 +83,8 @@ public enum Bucket: String, Codable, CaseIterable, Identifiable, Sendable, Datab
         case .income: "Income"
         case .fixed: "Fixed costs"
         case .leisure: "Leisure"
-        case .cushion: "Cushion"
-        case .savings: "Savings & future"
+        case .savings: "Savings"
+        case .investing: "Investments"
         case .business: "Business costs"
         case .transfer: "Own transfer"
         case .ownerDraw: "Owner withdrawal / deposit"
@@ -191,13 +191,15 @@ public struct SplitTarget: Codable, Hashable, Sendable, FetchableRecord, Persist
     public static let databaseTableName = "splitTarget"
     public var bucket: Bucket
     public var targetPercent: Double
-    /// true = upper limit (fixed, leisure, cushion), false = minimum (savings).
+    /// true = upper limit (fixed, leisure), false = minimum (savings, investing).
     public var isMaximum: Bool
     /// The account this pot's money goes to (e.g. Knab = savings, Revolut = leisure).
     public var linkedAccountId: Int64?
+    /// A fixed amount per month (savings, investing). nil = use targetPercent of income.
+    public var amountCents: Int?
 
-    public init(bucket: Bucket, targetPercent: Double, isMaximum: Bool, linkedAccountId: Int64? = nil) {
+    public init(bucket: Bucket, targetPercent: Double, isMaximum: Bool, linkedAccountId: Int64? = nil, amountCents: Int? = nil) {
         self.bucket = bucket; self.targetPercent = targetPercent; self.isMaximum = isMaximum
-        self.linkedAccountId = linkedAccountId
+        self.linkedAccountId = linkedAccountId; self.amountCents = amountCents
     }
 }

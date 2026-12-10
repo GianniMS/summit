@@ -221,7 +221,7 @@ struct BusinessBody: View {
         return Card {
             VStack(alignment: .leading, spacing: 12) {
                 InfoTitle("Keep on bunq", subtitle: "Balance \(Fmt.euroShort(data.bunqBalance))", info: Info.keepOnBunq)
-                reserveRow("Open VAT (Q\(data.currentQuarter))", data.openVatCents, Palette.cushion)
+                reserveRow("Open VAT (Q\(data.currentQuarter))", data.openVatCents, Palette.investing)
                 reserveRow("Income tax \(data.year) (\(Int(data.settings.incomeTaxPercent))% of profit)", ytd.incomeTaxReserveCents, Palette.fixed)
                 Color.clear.frame(height: 2)
                 HStack {
@@ -304,7 +304,7 @@ struct BusinessBody: View {
                         if q.q < data.currentQuarter && q.due < data.today {
                             Image(systemName: "checkmark.circle").foregroundStyle(Palette.faint).help("Deadline passed")
                         } else if q.q == data.currentQuarter {
-                            Image(systemName: "clock").foregroundStyle(Palette.cushion).help("Current quarter")
+                            Image(systemName: "clock").foregroundStyle(Palette.investing).help("Current quarter")
                         }
                     }
                     .padding(.vertical, 4)
@@ -373,22 +373,22 @@ struct BusinessMonthEditor: View {
         Form {
             DatePicker("Month", selection: $month, displayedComponents: .date)
             SwiftUI.Section("Revenue") {
-                TextField("Revenue excl. VAT (€)", text: $revenue)
+                TextField("Revenue excl. VAT (€)", text: $revenue).focusHighlight()
                 HStack {
-                    TextField("VAT charged (€)", text: $vatIn)
+                    TextField("VAT charged (€)", text: $vatIn).focusHighlight()
                     Button("21%") { vatIn = pct(revenue, 21) }
                     Button("9%") { vatIn = pct(revenue, 9) }
                 }
             }
             SwiftUI.Section("Costs") {
-                TextField("Costs excl. VAT (€)", text: $costs)
+                TextField("Costs excl. VAT (€)", text: $costs).focusHighlight()
                 HStack {
-                    TextField("VAT paid (€)", text: $vatOut)
+                    TextField("VAT paid (€)", text: $vatOut).focusHighlight()
                     Button("21%") { vatOut = pct(costs, 21) }
                 }
             }
             SwiftUI.Section("You") {
-                TextField("Owner withdrawal (€)", text: $draw)
+                TextField("Owner withdrawal (€)", text: $draw).focusHighlight()
             }
         }
         .formStyle(.grouped)

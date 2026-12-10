@@ -83,7 +83,7 @@ struct RecurringEditor: View {
 
     var body: some View {
         Form {
-            TextField("Name", text: $item.name, prompt: Text("e.g. Rent, Netflix"))
+            TextField("Name", text: $item.name, prompt: Text("e.g. Rent, Netflix")).focusHighlight()
             Picker("Type", selection: Binding(
                 get: { item.kind == .income },
                 set: { item.kind = $0 ? .income : .fixed })) {
@@ -99,7 +99,7 @@ struct RecurringEditor: View {
                     }
                 }
             }
-            TextField("Amount (€)", text: $amountText, prompt: Text("0.00"))
+            TextField("Amount (€)", text: $amountText, prompt: Text("0.00")).focusHighlight()
             if item.kind == .income {
                 Text("Leave at €0 for a future income stream. It shows as Planned and doesn't count until you fill in an amount.")
                     .font(.caption).foregroundStyle(.secondary)

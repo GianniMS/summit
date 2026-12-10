@@ -3,7 +3,6 @@ import SwiftUI
 
 struct PlanData {
     var plan: MonthlyPlan
-    var actual: [BucketShare]
     var targets: [SplitTarget]
     var accounts: [Account]
     var settings: PlanSettings
@@ -12,7 +11,7 @@ struct PlanData {
     static func load(_ db: AppDatabase, today: String = Dates.today()) throws -> PlanData {
         let p = Planner(db)
         let month = Day.month(today)
-        return PlanData(plan: try p.plan(), actual: try Analytics(db).split(scope: .personal, month: month).shares,
+        return PlanData(plan: try p.plan(),
                         targets: try db.splitTargets(), accounts: try db.accounts().filter { $0.scope == .personal },
                         settings: try p.settings(), month: month)
     }
@@ -39,48 +38,72 @@ struct SplitBar: View {
     }
 }
 
-// MARK: - Editing targets
+// MARK: - Editing savings and investments
 
 struct TargetsEditor: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var targets: [SplitTarget]
+    @State private var amounts: [Bucket: String]
     @State private var settings: PlanSettings
-    let accounts: [Account]
-
-    init(data: PlanData) {
-        let order: [Bucket] = [.fixed, .leisure, .savings, .cushion]
-        _targets = State(initialValue: data.targets.sorted { (order.firstIndex(of: $0.bucket) ?? 9) < (order.firstIndex(of: $1.bucket) ?? 9) })
-        _settings = State(initialValue: data.settings)
-        accounts = data.accounts
-        hasBuffer = data.plan.buffer != nil
-    }
+    @State private var birthYear: String
+    let plan: MonthlyPlan
     let hasBuffer: Bool
 
-    private var sum: Double { targets.map(\.targetPercent).reduce(0, +) }
+    private static let editable: [Bucket] = [.savings, .investing]
+
+    init(data: PlanData) {
+        _targets = State(initialValue: data.targets)
+        // Start from what the plan sets aside today.
+        _amounts = State(initialValue: Dictionary(uniqueKeysWithValues: Self.editable.map { b in
+            let cents = data.targets.first { $0.bucket == b }?.amountCents ?? data.plan.pot(b)?.cents ?? 0
+            return (b, cents % 100 == 0 ? String(cents / 100) : String(format: "%.2f", Double(cents) / 100))
+        }))
+        _settings = State(initialValue: data.settings)
+        _birthYear = State(initialValue: data.settings.birthYear.map(String.init) ?? "")
+        plan = data.plan
+        hasBuffer = data.plan.buffer != nil
+    }
+
+    private func cents(_ b: Bucket) -> Int { max(0, Amount.cents(amounts[b] ?? "") ?? 0) }
+    private var edited: PlanSettings {
+        var s = settings
+        s.birthYear = Int(birthYear.trimmingCharacters(in: .whitespaces))
+        return s
+    }
+    private var leisureLeft: Int { plan.incomeCents - plan.fixedCents - cents(.savings) - cents(.investing) }
 
     var body: some View {
         Form {
             SwiftUI.Section {
-                ForEach($targets, id: \.bucket) { $t in
-                    HStack {
-                        Circle().fill(Palette.bucket(t.bucket)).frame(width: 9, height: 9)
-                        Text(t.bucket.label).frame(width: 120, alignment: .leading)
-                        Text(t.isMaximum ? "max" : "min").foregroundStyle(.secondary).frame(width: 30)
-                        Slider(value: $t.targetPercent, in: 0...80, step: 1)
-                        Text("\(Int(t.targetPercent))%").monospacedDigit().frame(width: 40, alignment: .trailing)
-                    }
-                    Picker("Goes to", selection: $t.linkedAccountId) {
-                        Text("Not set").tag(Int64?.none)
-                        ForEach(accounts) { a in Text(a.name).tag(Int64?.some(a.id!)) }
-                    }
-                    .padding(.leading, 17)
+                ForEach(Self.editable, id: \.self) { b in
+                    TextField("\(b.label) per month (€)", text: Binding(get: { amounts[b] ?? "" }, set: { amounts[b] = $0 }),
+                              prompt: Text("0")).focusHighlight()
                 }
             } header: {
-                Text("Targets (share of personal income)")
+                Text("Set aside each month")
             } footer: {
-                Text(sum == 100 ? "Adds up to 100%." : "Adds up to \(Int(sum))% — aim for 100%.")
-                    .foregroundStyle(sum == 100 ? Color.secondary : Color.orange)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Income \(Fmt.euroShort(plan.incomeCents)) − fixed costs \(Fmt.euroShort(plan.fixedCents)) − savings − investments leaves \(Fmt.euroShort(leisureLeft)) for leisure.")
+                        .foregroundStyle(leisureLeft < plan.subscriptionsCents ? Color.orange : Color.secondary)
+                    if leisureLeft < plan.subscriptionsCents {
+                        Text("That doesn't cover your subscriptions (\(Fmt.euroShort(plan.subscriptionsCents))), so investments and then savings will be cut back.")
+                            .foregroundStyle(Color.orange)
+                    }
+                }
+            }
+            SwiftUI.Section {
+                TextField("Year you were born", text: $birthYear, prompt: Text("e.g. 2002")).focusHighlight()
+            } header: {
+                Text("Shares and bonds")
+            } footer: {
+                if let p = edited.bondPercent(), let mix = edited.investmentMix(cents: cents(.investing)) {
+                    Text("Rule of thumb: your age in bonds. At \(p) that's \(p)% bonds and \(100 - p)% shares, so of \(Fmt.euroShort(cents(.investing))) a month \(Fmt.euroShort(mix.bondsCents)) goes to bonds and \(Fmt.euroShort(mix.sharesCents)) to shares. It shifts 1% towards bonds every year.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Rule of thumb: your age in bonds, the rest in shares. Fill in your birth year to see how to divide what you invest.")
+                        .foregroundStyle(.secondary)
+                }
             }
             if hasBuffer { SwiftUI.Section("Emergency buffer") {
                 Stepper(value: $settings.bufferMonths, in: 1...12, step: 1) {
@@ -90,12 +113,18 @@ struct TargetsEditor: View {
             } }
         }
         .formStyle(.grouped)
-        .frame(width: 520, height: 600)
+        .frame(width: 480)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
-                    model.perform { db in try db.save(targets); try db.save(settings) }
+                    var out = targets
+                    for b in Self.editable {
+                        if let i = out.firstIndex(where: { $0.bucket == b }) { out[i].amountCents = cents(b) }
+                        else { out.append(SplitTarget(bucket: b, targetPercent: 0, isMaximum: false, amountCents: cents(b))) }
+                    }
+                    let s = edited
+                    model.perform { db in try db.save(out); try db.save(s) }
                     dismiss()
                 }
             }

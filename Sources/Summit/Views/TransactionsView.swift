@@ -121,12 +121,12 @@ struct LogExpenseSheet: View {
                 Text("Income").tag(true)
             }
             .pickerStyle(.segmented).labelsHidden()
-            TextField("What", text: $text, prompt: Text("e.g. Dinner at Bar Botanique"))
-            TextField("Amount (€)", text: $amount, prompt: Text("0.00"))
+            TextField("What", text: $text, prompt: Text("e.g. Dinner at Bar Botanique")).focusHighlight()
+            TextField("Amount (€)", text: $amount, prompt: Text("0.00")).focusHighlight()
             DatePicker("Date", selection: $date, displayedComponents: .date)
             Picker("Category", selection: $categoryId) {
                 Text("None").tag(Int64?.none)
-                ForEach([Bucket.leisure, .cushion, .fixed, .income, .savings], id: \.self) { b in
+                ForEach([Bucket.leisure, .fixed, .income, .savings, .investing], id: \.self) { b in
                     SwiftUI.Section(b.label) {
                         ForEach(categories.filter { $0.bucket == b }) { c in Text(c.name).tag(Int64?.some(c.id!)) }
                     }

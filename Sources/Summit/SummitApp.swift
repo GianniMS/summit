@@ -41,7 +41,7 @@ struct SummitApp: App {
 }
 
 enum Section: String, CaseIterable, Identifiable {
-    case overview, goals, money, portfolio, accounts, business, info, settings
+    case overview, goals, money, portfolio, accounts, business, simulator, info, settings
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -51,6 +51,7 @@ enum Section: String, CaseIterable, Identifiable {
         case .portfolio: "Portfolio"
         case .accounts: "Accounts"
         case .business: "Business"
+        case .simulator: "Simulator"
         case .info: "Info"
         case .settings: "Settings"
         }
@@ -63,12 +64,13 @@ enum Section: String, CaseIterable, Identifiable {
         case .portfolio: "chart.line.uptrend.xyaxis"
         case .accounts: "building.columns"
         case .business: "briefcase"
+        case .simulator: "wand.and.stars"
         case .info: "book.closed"
         case .settings: "gearshape"
         }
     }
     static let main: [Section] = [.overview, .goals, .money, .portfolio, .accounts]
-    static let other: [Section] = [.business, .info, .settings]
+    static let other: [Section] = [.business, .simulator, .info, .settings]
 }
 
 @Observable @MainActor
@@ -208,6 +210,7 @@ struct ContentView: View {
                     case .portfolio: PortfolioView()
                     case .accounts: AccountsView()
                     case .business: BusinessView()
+                    case .simulator: SimulatorView()
                     case .info: InfoView()
                     case .settings: SettingsView()
                     }

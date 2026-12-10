@@ -33,10 +33,13 @@ public struct Holding: Codable, Identifiable, Hashable, Sendable, FetchableRecor
     /// Day the price was last updated.
     public var priceDate: String
     public var scope: Scope
+    /// Yearly income it pays out as % of its value: dividend, staking, rent, sales. 0 = none.
+    public var yieldPercent: Double
 
     public init(id: Int64? = nil, name: String, symbol: String = "", assetClass: AssetClass, quantity: Double = 1,
                 costBasisCents: Int = 0, priceCents: Int = 0, platform: String = "", priceDate: String = Dates.today(),
-                scope: Scope = .personal) {
+                scope: Scope = .personal, yieldPercent: Double = 0) {
+        self.yieldPercent = yieldPercent
         self.id = id; self.name = name; self.symbol = symbol; self.assetClass = assetClass; self.quantity = quantity
         self.costBasisCents = costBasisCents; self.priceCents = priceCents; self.platform = platform
         self.priceDate = priceDate; self.scope = scope
@@ -46,6 +49,7 @@ public struct Holding: Codable, Identifiable, Hashable, Sendable, FetchableRecor
 
     public var valueCents: Int { Int((quantity * Double(priceCents)).rounded()) }
     public var gainCents: Int { valueCents - costBasisCents }
+    public var passiveYearlyCents: Int { History.yearly(cents: valueCents, percent: yieldPercent) }
     public var gainPercent: Double? { costBasisCents > 0 ? Double(gainCents) / Double(costBasisCents) * 100 : nil }
 }
 
@@ -70,9 +74,13 @@ public extension AppDatabase {
         }
     }
 
-    func save(_ holding: Holding) throws {
+    /// Saves the holding and stores today's value, so the portfolio graph grows a point with every update.
+    func save(_ holding: Holding, on date: String = Dates.today()) throws {
         var h = holding
-        try writer.write { db in try h.save(db) }
+        try writer.write { db in
+            try h.save(db)
+            try Self.recordHoldingValue(db, holdingId: h.id!, date: date, valueCents: h.valueCents, costBasisCents: h.costBasisCents)
+        }
     }
 
     func deleteHolding(id: Int64) throws {

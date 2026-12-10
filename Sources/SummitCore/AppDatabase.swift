@@ -183,6 +183,57 @@ public final class AppDatabase: Sendable {
                 t.column("filedAt", .text).notNull()
             }
         }
+        m.registerMigration("v7-simulator") { db in
+            try db.create(table: "scenarioChange") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("name", .text).notNull()
+                t.column("kind", .text).notNull()
+                t.column("isOn", .boolean).notNull().defaults(to: true)
+                t.column("startMonth", .text).notNull()
+                t.column("priceCents", .integer).notNull().defaults(to: 0)
+                t.column("ownMoneyCents", .integer).notNull().defaults(to: 0)
+                t.column("oneOffCents", .integer).notNull().defaults(to: 0)
+                t.column("ratePercent", .double).notNull().defaults(to: 0)
+                t.column("loanMonths", .integer).notNull().defaults(to: 0)
+                t.column("monthlyCostCents", .integer).notNull().defaults(to: 0)
+                t.column("monthlyIncomeCents", .integer).notNull().defaults(to: 0)
+                t.column("replacesId", .integer)
+            }
+        }
+        m.registerMigration("v8-investing-pot") { db in
+            // The cushion pot became the investments pot; its categories move to the pots they were spent from.
+            try db.execute(sql: "UPDATE OR REPLACE splitTarget SET bucket = 'investing', isMaximum = 0, linkedAccountId = NULL WHERE bucket = 'cushion'")
+            try db.execute(sql: "UPDATE category SET bucket = 'fixed' WHERE bucket = 'cushion' AND name = 'Bank fees'")
+            try db.execute(sql: "UPDATE category SET bucket = 'leisure' WHERE bucket = 'cushion'")
+            if try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM category WHERE bucket = 'investing'") == 0 {
+                try db.execute(sql: "INSERT OR IGNORE INTO category (name, bucket) VALUES ('Investing', 'investing')")
+                if let id = try Int64.fetchOne(db, sql: "SELECT id FROM category WHERE name = 'Investing' AND bucket = 'investing'") {
+                    for p in Seed.investingPatterns {
+                        try db.execute(sql: "INSERT INTO rule (pattern, categoryId, priority) VALUES (?, ?, 0)", arguments: [p, id])
+                    }
+                }
+            }
+        }
+        m.registerMigration("v9-split-amounts") { db in
+            // Savings and investments are set as an amount per month; empty = the old share of income.
+            try db.alter(table: "splitTarget") { t in t.add(column: "amountCents", .integer) }
+        }
+        m.registerMigration("v10-history-passive") { db in
+            try db.alter(table: "holding") { t in t.add(column: "yieldPercent", .double).notNull().defaults(to: 0) }
+            try db.create(table: "holdingValue") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("holdingId", .integer).notNull().references("holding", onDelete: .cascade)
+                t.column("date", .text).notNull()
+                t.column("valueCents", .integer).notNull()
+                t.column("costBasisCents", .integer).notNull().defaults(to: 0)
+                t.uniqueKey(["holdingId", "date"], onConflict: .replace)
+            }
+            // Start every holding's history at the day its price was last set.
+            try db.execute(sql: """
+                INSERT INTO holdingValue (holdingId, date, valueCents, costBasisCents)
+                SELECT id, priceDate, CAST(ROUND(quantity * priceCents) AS INTEGER), costBasisCents FROM holding
+                """)
+        }
         return m
     }
 }
@@ -220,13 +271,14 @@ enum Seed {
         ("Subscriptions", .leisure, ["netflix", "spotify", "disney", "videoland", "hbo", "apple.com/bill", "youtube",
                                       "openai", "chatgpt", "adobe", "icloud", "patreon"]),
         ("Sports & gym", .leisure, ["basic-fit", "basic fit", "sportcity", "trainmore", "fitness"]),
-        // Cushion
-        ("Gifts & other", .cushion, []),
-        ("Bank fees", .cushion, ["kosten oranjepakket", "kosten betaalrekening", "bank fee", "monthly plan fee"]),
-        ("Cash withdrawal", .cushion, ["geldautomaat", "atm", "cash withdrawal"]),
+        ("Gifts & other", .leisure, []),
+        ("Bank fees", .fixed, ["kosten oranjepakket", "kosten betaalrekening", "bank fee", "monthly plan fee"]),
+        ("Cash withdrawal", .leisure, ["geldautomaat", "atm", "cash withdrawal"]),
         // Savings
         ("Savings & investing (external)", .savings, []),
         ("Pension", .savings, ["pensioen", "lijfrente"]),
+        // Investments
+        ("Investing", .investing, Seed.investingPatterns),
         // Business
         ("Business revenue", .income, []),
         ("Business expenses", .business, []),
@@ -235,11 +287,13 @@ enum Seed {
         ("Owner withdrawal / deposit", .ownerDraw, []),
     ]
 
+    static let investingPatterns = ["degiro", "trade republic", "meesman", "brand new day", "bitvavo"]
+
     static let split: [SplitTarget] = [
         SplitTarget(bucket: .fixed, targetPercent: 50, isMaximum: true),
         SplitTarget(bucket: .leisure, targetPercent: 25, isMaximum: true),
         SplitTarget(bucket: .savings, targetPercent: 20, isMaximum: false),
-        SplitTarget(bucket: .cushion, targetPercent: 5, isMaximum: true),
+        SplitTarget(bucket: .investing, targetPercent: 5, isMaximum: false),
     ]
 
     static func insertDefaults(_ db: Database) throws {

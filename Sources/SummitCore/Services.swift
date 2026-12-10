@@ -212,13 +212,13 @@ public struct Analytics: Sendable {
     /// Income/spending rules:
     /// - transfer bucket: always ignored
     /// - ownerDraw: counts as income/spending only in Personal scope (owner withdrawals are your salary)
-    /// - savings bucket: not spending (it's money you keep)
+    /// - savings and investing buckets: not spending (it's money you keep)
     private func flowSQL(_ scope: Scope?) -> String {
         let drawIncluded = scope == .personal
         return """
         SELECT substr(t.date, 1, 7) AS month,
           SUM(CASE WHEN t.amountCents > 0 AND (c.bucket IS NULL OR c.bucket NOT IN ('transfer'\(drawIncluded ? "" : ",'ownerDraw'"))) THEN t.amountCents ELSE 0 END) AS income,
-          SUM(CASE WHEN t.amountCents < 0 AND (c.bucket IS NULL OR c.bucket NOT IN ('transfer','savings'\(drawIncluded ? "" : ",'ownerDraw'"))) THEN -t.amountCents ELSE 0 END) AS spending
+          SUM(CASE WHEN t.amountCents < 0 AND (c.bucket IS NULL OR c.bucket NOT IN ('transfer','savings','investing'\(drawIncluded ? "" : ",'ownerDraw'"))) THEN -t.amountCents ELSE 0 END) AS spending
         FROM txn t JOIN account a ON a.id = t.accountId LEFT JOIN category c ON c.id = t.categoryId
         WHERE 1=1
         """
@@ -261,13 +261,15 @@ public struct Analytics: Sendable {
             spentBy[b.flatMap(Bucket.init(rawValue:)), default: 0] += r["spent"] ?? 0
         }
         // Savings = income minus all spending (plus explicit external savings already excluded from spending).
-        let totalSpent = spentBy.filter { $0.key != .savings }.values.reduce(0, +)
-        let saved = max(0, income - totalSpent)
+        let totalSpent = spentBy.filter { $0.key != .savings && $0.key != .investing }.values.reduce(0, +)
+        let invested = spentBy[.investing] ?? 0
+        let saved = max(0, income - totalSpent - invested)
 
-        var shares: [BucketShare] = [Bucket.fixed, .leisure, .cushion].map {
+        var shares: [BucketShare] = [Bucket.fixed, .leisure].map {
             BucketShare(bucket: $0, cents: spentBy[$0] ?? 0, percentOfIncome: pct(spentBy[$0] ?? 0), target: targetFor[$0])
         }
         shares.append(BucketShare(bucket: .savings, cents: saved, percentOfIncome: pct(saved), target: targetFor[.savings]))
+        shares.append(BucketShare(bucket: .investing, cents: invested, percentOfIncome: pct(invested), target: targetFor[.investing]))
         if let biz = spentBy[.business], biz > 0 {
             shares.append(BucketShare(bucket: .business, cents: biz, percentOfIncome: pct(biz), target: nil))
         }

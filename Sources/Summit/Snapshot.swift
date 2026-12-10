@@ -18,13 +18,14 @@ enum Snapshot {
                 ("overview", AnyView(OverviewBody(data: overview))),
                 ("income", AnyView(MoneyBody(data: recurring, tab: .income))),
                 ("expenses", AnyView(MoneyBody(data: recurring, tab: .expenses))),
-                ("portfolio", AnyView(PortfolioBody(holdings: try db.holdings(), goals: try Planner(db).plan().goals.filter(\.goal.isPortfolioGoal),
+                ("portfolio", AnyView(PortfolioBody(holdings: try db.holdings(), history: try db.holdingHistory(scope: nil),
                                                     box3: Box3Estimate(balances: try Analytics(db).balances(scope: .personal), holdings: try db.holdings(),
                                                                        facts: try KnowledgeStore(db).facts(), partner: false)))),
                 ("goals", AnyView(GoalsBody(data: goals))),
                 ("business", AnyView(BusinessBody(data: business))),
+                ("simulator", AnyView(SimulatorBody(data: try SimulatorData.load(db)))),
                 ("info", AnyView(InfoBody(data: try InfoData.load(db)))),
-                ("accounts", AnyView(AccountsBody(rows: accounts, scope: .personal))),
+                ("accounts", AnyView(AccountsBody(rows: accounts, history: try db.accountHistory(scope: .personal), scope: .personal))),
             ]
             for (name, view) in pages {
                 for scheme in [ColorScheme.light, .dark] {

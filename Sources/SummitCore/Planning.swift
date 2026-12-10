@@ -237,6 +237,21 @@ public struct PlanSettings: Sendable, Equatable {
     public var businessForm: BusinessForm = .eenmanszaak
     /// With a fiscal partner, box 3 amounts (tax-free amount, debt threshold) double and assets are counted together.
     public var hasFiscalPartner: Bool = false
+    /// Year you were born, for the shares / bonds rule. nil = not filled in.
+    public var birthYear: Int? = nil
+
+    /// "Your age in bonds": the share of what you invest that goes to bonds; the rest goes to shares.
+    public func bondPercent(today: String = Dates.today()) -> Int? {
+        guard let birthYear, let year = Int(today.prefix(4)), birthYear > 1900, birthYear <= year else { return nil }
+        return min(100, year - birthYear)
+    }
+
+    /// Splits an amount to invest into (bonds, shares) by that rule.
+    public func investmentMix(cents: Int, today: String = Dates.today()) -> (bondsCents: Int, sharesCents: Int)? {
+        guard let p = bondPercent(today: today) else { return nil }
+        let bonds = Int((Double(cents) * Double(p) / 100).rounded())
+        return (bonds, cents - bonds)
+    }
 
     public init(bufferMonths: Double = 3, incomeTaxPercent: Double = 37, businessForm: BusinessForm = .eenmanszaak,
                 hasFiscalPartner: Bool = false) {
@@ -323,6 +338,8 @@ public struct GoalProgress: Identifiable, Sendable, Equatable {
     public var allocatedCents: Int
     /// Months until full at the allocated pace, nil when not funded.
     public var monthsToGo: Int?
+    /// Name of the goal on the same source that is filled first; this one gets nothing until that one is reached.
+    public var waitsFor: String? = nil
     public var id: Int64 { goal.id ?? -1 }
     public var fraction: Double { targetCents > 0 ? min(1, Double(savedCents) / Double(targetCents)) : 0 }
     public var remainingCents: Int { max(0, targetCents - savedCents) }
@@ -354,7 +371,7 @@ public struct ForecastMonth: Identifiable, Sendable, Equatable {
     public var incomeCents: Int
     public var fixedCents: Int
     public var subscriptionsCents: Int
-    /// Planned variable leisure + cushion (from the monthly plan).
+    /// Planned variable leisure (from the monthly plan).
     public var variableCents: Int
     public var id: String { month }
     public var outCents: Int { fixedCents + subscriptionsCents + variableCents }
@@ -421,13 +438,14 @@ public struct Planner: Sendable {
             case "incomeTaxPercent": s.incomeTaxPercent = v
             case "businessForm": s.businessForm = BusinessForm(rawValue: Int(v)) ?? .eenmanszaak
             case "fiscalPartner": s.hasFiscalPartner = v != 0
+            case "birthYear": s.birthYear = v > 0 ? Int(v) : nil
             default: break
             }
         }
         return s
     }
 
-    /// The healthy split for a typical month in the personal scope, from your recurring items.
+    /// The monthly split for a typical month in the personal scope, from your recurring items.
     public func plan() throws -> MonthlyPlan {
         let items = try recurring(scope: .personal)
         let income = items.filter { $0.kind == .income }.map(\.monthlyCents).reduce(0, +)
@@ -460,19 +478,16 @@ public struct Planner: Sendable {
         func share(_ p: Double) -> Int { Int((Double(income) * p / 100).rounded()) }
         var warnings: [String] = []
 
-        var savings = share(pct(.savings, 20))
-        var cushion = share(pct(.cushion, 5))
-        var leisure = income - fixed - savings - cushion
-        let leisureCap = share(pct(.leisure, 25))
-        if leisure > leisureCap {
-            // Anything above the leisure limit is saved.
-            savings += leisure - leisureCap
-            leisure = leisureCap
-        }
+        // Savings and investments are what you set (an amount, or a share of income until you do).
+        let savingsGoal = max(0, t[.savings]?.amountCents ?? share(pct(.savings, 20)))
+        let investingGoal = max(0, t[.investing]?.amountCents ?? share(pct(.investing, 5)))
+        var savings = savingsGoal, investing = investingGoal
+        // Leisure is whatever is left.
+        var leisure = income - fixed - savings - investing
         if leisure < subscriptions {
-            // Not even room for the subscriptions you already pay: take it from the cushion, then savings.
+            // Not even room for the subscriptions you already pay: take it from investing, then savings.
             var gap = subscriptions - leisure
-            let fromCushion = min(cushion, gap); cushion -= fromCushion; gap -= fromCushion
+            let fromInvesting = min(investing, gap); investing -= fromInvesting; gap -= fromInvesting
             let fromSavings = min(savings, gap); savings -= fromSavings; gap -= fromSavings
             leisure = subscriptions - gap
             if gap > 0 { warnings.append("Fixed costs and subscriptions are more than your income.") }
@@ -480,7 +495,7 @@ public struct Planner: Sendable {
         if income > 0, Double(fixed) / Double(income) * 100 > pct(.fixed, 50) {
             warnings.append("Fixed costs take \(Int((Double(fixed) / Double(income) * 100).rounded()))% of income — above the \(Int(pct(.fixed, 50)))% limit.")
         }
-        if income > 0, Double(subscriptions) / Double(income) * 100 > pct(.leisure, 25) * 0.4 {
+        if leisure > 0, Double(subscriptions) > Double(leisure) * 0.4 {
             warnings.append("Subscriptions use more than 40% of your leisure budget.")
         }
 
@@ -491,7 +506,14 @@ public struct Planner: Sendable {
         }
         func status(_ b: Bucket, _ p: Double) -> BucketShare.Status {
             guard income > 0 else { return .unknown }
-            return BucketShare(bucket: b, cents: 0, percentOfIncome: p, target: t[b]).status
+            switch b {
+            // On target when the full amount you set fits.
+            case .savings: return savings >= savingsGoal ? .good : .over
+            case .investing: return investing >= investingGoal ? .good : .over
+            // Leisure has no target: it's fine as long as something is left after subscriptions.
+            case .leisure: return leisure > subscriptions ? .good : (leisure == subscriptions && savings >= savingsGoal && investing >= investingGoal ? .warning : .over)
+            default: return BucketShare(bucket: b, cents: 0, percentOfIncome: p, target: t[b]).status
+            }
         }
         let pots: [Pot] = [
             Pot(bucket: .fixed, cents: fixed, percent: percentOf(fixed), target: t[.fixed], account: account(.fixed),
@@ -500,8 +522,8 @@ public struct Planner: Sendable {
                 account: account(.leisure), status: status(.leisure, percentOf(leisure))),
             Pot(bucket: .savings, cents: savings, percent: percentOf(savings), target: t[.savings],
                 account: account(.savings), status: status(.savings, percentOf(savings))),
-            Pot(bucket: .cushion, cents: cushion, percent: percentOf(cushion), target: t[.cushion],
-                account: account(.cushion), status: status(.cushion, percentOf(cushion))),
+            Pot(bucket: .investing, cents: investing, percent: percentOf(investing), target: t[.investing],
+                account: account(.investing), status: status(.investing, percentOf(investing))),
         ]
 
         // Share savings out: buffer first, then goals by priority.
@@ -509,8 +531,14 @@ public struct Planner: Sendable {
         var progress: [GoalProgress] = []
         let monthlyCore = fixed + subscriptions
         var bufferMonths: Double?
+        // Goals on the same source (one account, the portfolio, one holding) are filled one at a time, in order.
+        var activeOn: [GoalSource: String] = [:]
+        // An account's balance is counted once: it fills the first goal on that account, what's over goes to the next.
+        var unclaimed = balances
+        var goalsLeftOn: [Int64: Int] = [:]
+        for g in goals { if case .account(let id) = g.source { goalsLeftOn[id, default: 0] += 1 } }
         for g in goals {
-            let saved: Int
+            var saved: Int
             var target = g.isBuffer ? Int((Double(monthlyCore) * settings.bufferMonths).rounded()) : g.targetCents
             switch g.source {
             case .manual: saved = g.savedCents
@@ -523,18 +551,26 @@ public struct Planner: Sendable {
                 // A target in units is valued at today's price.
                 if let units = g.targetUnits, let h { target = Int((units * Double(h.priceCents)).rounded()) }
             }
+            if case .account(let id) = g.source, let pool = unclaimed[id] {
+                goalsLeftOn[id, default: 1] -= 1
+                // The last goal on the account shows everything that's left, also above its target.
+                saved = goalsLeftOn[id] == 0 ? pool : min(max(0, pool), target)
+                unclaimed[id] = pool - saved
+            }
             let remaining = max(0, target - saved)
             let needed: Int? = g.deadline.map { remaining == 0 ? 0 : Int((Double(remaining) / Double(Day.monthsBetween(today, $0))).rounded(.up)) }
-            let wants = g.isBuffer ? remaining : min(remaining, needed ?? remaining)
+            let waitsFor = g.source == .manual || remaining == 0 ? nil : activeOn[g.source]
+            if g.source != .manual, remaining > 0, waitsFor == nil { activeOn[g.source] = g.name }
+            let wants = waitsFor != nil ? 0 : (g.isBuffer ? remaining : min(remaining, needed ?? remaining))
             let give = min(left, wants)
             left -= give
             let months: Int? = remaining == 0 ? 0 : (give > 0 ? Int((Double(remaining) / Double(give)).rounded(.up)) : nil)
             progress.append(GoalProgress(goal: g, targetCents: target, savedCents: saved, monthlyNeededCents: needed,
-                                         allocatedCents: give, monthsToGo: months))
+                                         allocatedCents: give, monthsToGo: months, waitsFor: waitsFor))
             if g.isBuffer, monthlyCore > 0 { bufferMonths = Double(saved) / Double(monthlyCore) }
         }
         // Goals without a deadline share whatever is left, in order.
-        for i in progress.indices where left > 0 && progress[i].goal.deadline == nil && !progress[i].goal.isBuffer {
+        for i in progress.indices where left > 0 && progress[i].goal.deadline == nil && !progress[i].goal.isBuffer && progress[i].waitsFor == nil {
             let extra = min(left, progress[i].remainingCents - progress[i].allocatedCents)
             guard extra > 0 else { continue }
             progress[i].allocatedCents += extra
@@ -550,7 +586,7 @@ public struct Planner: Sendable {
     public func forecast(scope: Scope?, from month: String, months: Int = 12) throws -> [ForecastMonth] {
         let items = try recurring(scope: scope)
         let plan = try plan()
-        let variable = scope == .business ? 0 : plan.freeLeisureCents + (plan.pot(.cushion)?.cents ?? 0)
+        let variable = scope == .business ? 0 : plan.freeLeisureCents
         return (0..<months).map { i in
             let m = Day.add(months: i, toMonth: month)
             let first = m + "-01", last = Day.lastDay(ofMonth: m)
@@ -630,7 +666,8 @@ public extension AppDatabase {
         try writer.write { db in
             for (k, v) in [("bufferMonths", settings.bufferMonths), ("incomeTaxPercent", settings.incomeTaxPercent),
                            ("businessForm", Double(settings.businessForm.rawValue)),
-                           ("fiscalPartner", settings.hasFiscalPartner ? 1 : 0)] {
+                           ("fiscalPartner", settings.hasFiscalPartner ? 1 : 0),
+                           ("birthYear", Double(settings.birthYear ?? 0))] {
                 try db.execute(sql: "INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)", arguments: [k, v])
             }
         }
